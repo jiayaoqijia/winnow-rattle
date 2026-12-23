@@ -1,0 +1,240 @@
+// Copyright 2026 The winnow-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The parsers that the methods of `Parser` make.
+
+use core::marker::{Model, PhantomData, Unconditional};
+
+use crate::error::{ErrMode, ParserError};
+use crate::parser::Parser;
+use crate::stream::Stream;
+
+/// What `Parser::map` makes.
+#[derive(Drop)]
+pub struct Map<P, G, O> {
+    parser: P,
+    map: G,
+    marker: PhantomData<O>,
+}
+
+impl<P, G, O> Model for Map<P, G, O> {
+    ghost Value = { P × G };
+    ghost Map = { λ parser map _. (parser, map) };
+}
+
+impl<P, G, O> Map<P, G, O> {
+    pub(crate) fn new(parser: P, map: G) -> Map<P, G, O>
+        ensures { result ≡ (parser, map) }
+    {
+        Map { parser, map, marker: PhantomData }
+    }
+}
+
+impl<I, O, O2, E, P: Parser<I, O, E>, G: FnMut(O) -> O2 + Unconditional> Parser<I, O2, E> for Map<P, G, O> {
+    /// The part's result, mapped by `G` if it is `Ok`.
+    ghost runs = {
+        λ before input result after.
+          (got : Result O (types.error-ErrMode E)) × P-Parser.runs before.0 input got after.0 × specs.Maps G-FnMut.post before.1 got result after.1
+    };
+
+    fn parse_next(&mut self, input: &mut I) -> Result<O2, ErrMode<E>> {
+        match self.parser.parse_next(input) {
+            Ok(o) => Ok((self.map)(o)),
+            Err(e) => Err(e),
+        }
+    }
+}
+
+/// What `Parser::value` makes.
+#[derive(Drop)]
+pub struct Valued<P, O, O2> {
+    parser: P,
+    value: O2,
+    marker: PhantomData<O>,
+}
+
+impl<P, O, O2> Model for Valued<P, O, O2> {
+    ghost Value = { P × O2 };
+    ghost Valued = { λ parser value _. (parser, value) };
+}
+
+impl<P, O, O2> Valued<P, O, O2> {
+    pub(crate) fn new(parser: P, value: O2) -> Valued<P, O, O2>
+        ensures { result ≡ (parser, value) }
+    {
+        Valued { parser, value, marker: PhantomData }
+    }
+}
+
+impl<I, O: Drop, O2: Clone, E, P: Parser<I, O, E>> Parser<I, O2, E> for Valued<P, O, O2> {
+    ghost runs = { specs.Valued P-Parser.runs O2-Clone.is_clone };
+
+    fn parse_next(&mut self, input: &mut I) -> Result<O2, ErrMode<E>> {
+        match self.parser.parse_next(input) {
+            Ok(o) => {
+                drop(o);
+                Ok(self.value.clone())
+            }
+            Err(e) => Err(e),
+        }
+    }
+}
+
+/// What `Parser::void` makes.
+#[derive(Drop)]
+pub struct Void<P, O> {
+    parser: P,
+    marker: PhantomData<O>,
+}
+
+impl<P, O> Model for Void<P, O> {
+    ghost Value = { P };
+    ghost Void = { λ parser _. parser };
+}
+
+impl<P, O> Void<P, O> {
+    pub(crate) fn new(parser: P) -> Void<P, O>
+        ensures { result ≡ parser }
+    {
+        Void { parser, marker: PhantomData }
+    }
+}
+
+impl<I, O: Drop, E, P: Parser<I, O, E>> Parser<I, (), E> for Void<P, O> {
+    ghost runs = { specs.Voided P-Parser.runs };
+
+    fn parse_next(&mut self, input: &mut I) -> Result<(), ErrMode<E>> {
+        match self.parser.parse_next(input) {
+            Ok(o) => {
+                drop(o);
+                Ok(())
+            }
+            Err(e) => Err(e),
+        }
+    }
+}
+
+/// What `Parser::try_map` makes.
+#[derive(Drop)]
+pub struct TryMap<P, G, O, E2> {
+    parser: P,
+    map: G,
+    marker: PhantomData<(O, E2)>,
+}
+
+impl<P, G, O, E2> Model for TryMap<P, G, O, E2> {
+    ghost Value = { P × G };
+    ghost TryMap = { λ parser map _. (parser, map) };
+}
+
+impl<P, G, O, E2> TryMap<P, G, O, E2> {
+    pub(crate) fn new(parser: P, map: G) -> TryMap<P, G, O, E2>
+        ensures { result ≡ (parser, map) }
+    {
+        TryMap { parser, map, marker: PhantomData }
+    }
+}
+
+impl<I: Copy, O, O2, E: ParserError<I>, E2: Drop, P: Parser<I, O, E>, G: FnMut(O) -> Result<O2, E2> + Unconditional>
+    Parser<I, O2, E> for TryMap<P, G, O, E2>
+{
+    ghost runs = { specs.TryMapped P-Parser.runs G-FnMut.post };
+
+    fn parse_next(&mut self, input: &mut I) -> Result<O2, ErrMode<E>> {
+        let start = *input;
+        let o = match self.parser.parse_next(input) {
+            Ok(o) => o,
+            Err(e) => return Err(e),
+        };
+        match (self.map)(o) {
+            Ok(v) => Ok(v),
+            Err(x) => {
+                drop(x);
+                *input = start;
+                Err(ErrMode::Backtrack(E::from_input(input)))
+            }
+        }
+    }
+}
+
+/// What `Parser::verify` makes.
+#[derive(Drop)]
+pub struct Verify<P, G> {
+    parser: P,
+    filter: G,
+}
+
+impl<P, G> Model for Verify<P, G> {
+    ghost Value = { P × G };
+    ghost Verify = { λ parser filter. (parser, filter) };
+}
+
+impl<P, G> Verify<P, G> {
+    pub(crate) fn new(parser: P, filter: G) -> Verify<P, G>
+        ensures { result ≡ (parser, filter) }
+    {
+        Verify { parser, filter }
+    }
+}
+
+impl<I: Copy, O: Drop, E: ParserError<I>, P: Parser<I, O, E>, G: FnMut(&O) -> bool + Unconditional> Parser<I, O, E>
+    for Verify<P, G>
+{
+    ghost runs = { specs.Verified P-Parser.runs G-FnMut.post };
+
+    fn parse_next(&mut self, input: &mut I) -> Result<O, ErrMode<E>> {
+        let start = *input;
+        let o = match self.parser.parse_next(input) {
+            Ok(o) => o,
+            Err(e) => return Err(e),
+        };
+        if (self.filter)(&o) {
+            Ok(o)
+        } else {
+            drop(o);
+            *input = start;
+            Err(ErrMode::Backtrack(E::from_input(input)))
+        }
+    }
+}
+
+/// What `Parser::take` makes.
+#[derive(Drop)]
+pub struct Take<P, O> {
+    parser: P,
+    marker: PhantomData<O>,
+}
+
+impl<P, O> Model for Take<P, O> {
+    ghost Value = { P };
+    ghost Take = { λ parser _. parser };
+}
+
+impl<P, O> Take<P, O> {
+    pub(crate) fn new(parser: P) -> Take<P, O>
+        ensures { result ≡ parser }
+    {
+        Take { parser, marker: PhantomData }
+    }
+}
+
+impl<I: Stream, O: Drop, E: ParserError<I>, P: Parser<I, O, E>> Parser<I, I::Slice, E> for Take<P, O> {
+    ghost runs = { specs.Taken I-Stream.bytes I-Stream.Cuts I-Stream.slice_bytes P-Parser.runs };
+
+    fn parse_next(&mut self, input: &mut I) -> Result<I::Slice, ErrMode<E>> {
+        let start = *input;
+        match self.parser.parse_next(input) {
+            Ok(o) => {
+                drop(o);
+                let before = start.eof_offset();
+                let after = input.eof_offset();
+                if before < after || !start.is_cut(before - after) {
+                    return Err(ErrMode::Cut(E::from_input(input)));
+                }
+                *input = start;
+                Ok(input.next_slice(before - after))
+            }
+            Err(e) => Err(e),
+        }
+    }
+}

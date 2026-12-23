@@ -1,0 +1,116 @@
+// Copyright 2026 The winnow-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! How a parser fails.
+
+use core::marker::Model;
+
+/// A failure, and what may be done next: try another branch after a `Backtrack`, or stop at a `Cut`.
+#[derive(Clone, Copy, PartialEq, Eq, Drop)]
+pub enum ErrMode<E> {
+    /// Another branch may be tried. This is the default.
+    Backtrack(E),
+    /// The parser was on the right branch, so no other is tried.
+    Cut(E),
+}
+
+impl<E: Drop> ErrMode<E> {
+    /// Whether it is a `Backtrack`.
+    pub fn is_backtrack(&self) -> bool
+        ensures { result ≡ specs.is_backtrack self.now }
+    {
+        match self {
+            ErrMode::Backtrack(_) => true,
+            ErrMode::Cut(_) => false,
+        }
+    }
+
+    /// A `Backtrack` made a `Cut`, and a `Cut` as it is.
+    pub fn cut(self) -> ErrMode<E>
+        ensures { result ≡ specs.cut self }
+    {
+        match self {
+            ErrMode::Backtrack(e) => ErrMode::Cut(e),
+            ErrMode::Cut(e) => ErrMode::Cut(e),
+        }
+    }
+
+    /// A `Cut` made a `Backtrack`, and a `Backtrack` as it is.
+    pub fn into_inner(self) -> E
+        ensures { result ≡ specs.inner self }
+    {
+        match self {
+            ErrMode::Backtrack(e) => e,
+            ErrMode::Cut(e) => e,
+        }
+    }
+
+    pub fn backtrack(self) -> ErrMode<E>
+        ensures { result ≡ specs.backtrack self }
+    {
+        match self {
+            ErrMode::Backtrack(e) => ErrMode::Backtrack(e),
+            ErrMode::Cut(e) => ErrMode::Backtrack(e),
+        }
+    }
+}
+
+/// The error that a parser makes. Its contents are not part of any contract.
+pub trait ParserError<I>: Drop {
+    /// The error at this input.
+    fn from_input(input: &I) -> Self;
+    /// The error of two branches that both failed.
+    fn or(self, other: Self) -> Self;
+}
+
+/// The default error. It holds no context.
+#[derive(Clone, Copy, PartialEq, Eq, Drop)]
+pub struct ContextError {}
+
+impl<I> ParserError<I> for ContextError {
+    fn from_input(_input: &I) -> ContextError {
+        ContextError {}
+    }
+    fn or(self, other: ContextError) -> ContextError {
+        other
+    }
+}
+
+/// What a parser gives: a value, or a failure of one of the two kinds.
+pub type ModalResult<O, E = ContextError> = Result<O, ErrMode<E>>;
+
+/// What `Parser::parse` fails with: how far into the input the parser stopped, and its error.
+#[derive(Drop)]
+pub struct ParseError<E> {
+    offset: usize,
+    inner: E,
+}
+
+impl<E> Model for ParseError<E> {
+    ghost Value = { ℕ × E };
+    ghost ParseError = { λ offset inner. (offset, inner) };
+}
+
+impl<E: Copy> ParseError<E> {
+    /// The number of bytes of the input before where the parser stopped.
+    pub fn offset(&self) -> usize
+        ensures { result ≡ self.now.0 }
+    {
+        self.offset
+    }
+
+    /// The error.
+    pub fn inner(&self) -> E
+        ensures { result ≡ self.now.1 }
+    {
+        self.inner
+    }
+}
+
+impl<E> ParseError<E> {
+    pub(crate) fn new(offset: usize, inner: E) -> ParseError<E>
+        ensures { result ≡ (offset, inner) }
+    {
+        ParseError { offset, inner }
+    }
+}

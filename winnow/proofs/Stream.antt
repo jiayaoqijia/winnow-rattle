@@ -1,0 +1,48 @@
+-- Copyright 2026 The winnow-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod Stream ⦃this_target : ThisTarget⦄ where
+
+from Rattle.winnow.crate.needs use
+    stream-specs_starts_with-loop-i-preserved-goal, stream-specs_starts_with-returns-goal,
+    stream-specs_starts_with-returns-then-bytes-literal-goal
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_take, take_next
+from native.List use get_elem?, length, take, take-length
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from std.List use [], ◌++◌, ◌∷◌
+from std.Option use some
+from Prim.Native.Nat use ◌+◌, ◌≤◌, ◌<◌
+
+pub stream-specs_starts_with-returns-then-bytes-literal {𝓁} : stream-specs_starts_with-returns-then-bytes-literal-goal {𝓁}
+stream-specs_starts_with-returns-then-bytes-literal known =
+    let bs = known.args.bytes.now in
+    let lit = known.args.literal.now in
+    let i = known.loop-i.i in
+    let below : i < length lit = omega (known.loop-i-test.is, known.len-3.ensures.value) in
+    (λ no. absurd (cc only no),
+     λ prefix.
+       let at : some known.element-bytes.value ≡ some known.element-literal.value =
+         sym known.element-bytes.is ∙ sym (at_take bs (length lit) i below) ∙ ap (λ l. get_elem? l i) prefix
+           ∙ known.element-literal.is in
+       absurd (known.if-bytes-literal.is (cc only at)))
+
+pub stream-specs_starts_with-loop-i-preserved {𝓁} : stream-specs_starts_with-loop-i-preserved-goal {𝓁}
+stream-specs_starts_with-loop-i-preserved known =
+    let bs = known.args.bytes.now in
+    let lit = known.args.literal.now in
+    let i = known.loop-i.i in
+    let (within, shorter, same) = known.loop-i.invariant in
+    let next : take (i + 1) bs ≡ take (i + 1) lit =
+      take_next bs i known.element-bytes.is ∙ ap (λ l. l ++ [ known.element-bytes.value ]) same
+        ∙ ap (λ v. take i lit ++ [ v ]) known.if-bytes-literal.is ∙ sym (take_next lit i known.element-literal.is) in
+    subst (λ j. (j ≤ length lit) × (length lit ≤ length bs) × (take j bs ≡ take j lit)) (sym known.i.is)
+      (omega (known.loop-i-test.is, known.len-3.ensures.value), shorter, next)
+
+pub stream-specs_starts_with-returns {𝓁} : stream-specs_starts_with-returns-goal {𝓁}
+stream-specs_starts_with-returns known =
+    let bs = known.args.bytes.now in
+    let lit = known.args.literal.now in
+    let (within, _, same) = known.loop-i.invariant in
+    let at_end : known.loop-i.i ≡ length lit = omega (within, known.loop-i-test.is, known.len-3.ensures.value) in
+    (λ _. subst (λ j. take j bs ≡ take j lit) at_end same ∙ take-length lit, λ _. refl)

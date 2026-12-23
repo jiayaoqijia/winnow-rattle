@@ -1,0 +1,287 @@
+// Copyright 2026 The winnow-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! What a parser reads: `&[u8]`, whose tokens are bytes, and `&str`, whose tokens are characters. A contract sees
+//! either as the list of its bytes.
+
+ghost { from native.List use get_elem? as item_at };
+
+/// An input that a parser reads from the front.
+pub trait Stream: Copy + Drop {
+    /// One item of the input.
+    type Token;
+    /// A part of the input.
+    type Slice: Copy + Drop;
+
+    /// The bytes of an input.
+    ghost bytes: { Self → List ℕ } = { λ _. [] };
+    /// The bytes of a part.
+    ghost slice_bytes: { Self-Slice → List ℕ } = { λ _. [] };
+    /// That `bytes` start with `token`, and go on with `rest`.
+    ghost Front: { List ℕ → Self-Token → List ℕ → Type 0 } = { λ _ _ _. ⊥ };
+    /// That an input may be cut after that many bytes.
+    ghost Cuts: { List ℕ → ℕ → Type 0 } = { λ _ _. ⊥ };
+    /// A token has at least one byte.
+    ghost front_shorter: { (bs : List ℕ) (t : Self-Token) (rest : List ℕ) → Front bs t rest → length rest < length bs };
+
+    /// How many bytes are left.
+    fn eof_offset(&self) -> usize
+        ensures { result ≡ length (bytes self.now) };
+
+    /// The first token, which it takes off, or `None` if the input is empty.
+    fn next_token(&mut self) -> Option<Self::Token>
+        ensures { specs.Takes Front (bytes self.old) result (bytes self.new) };
+
+    /// The first `offset` bytes, which it takes off.
+    fn next_slice(&mut self, offset: usize) -> Self::Slice
+        requires { Cuts (bytes self.old) offset }
+        ensures { (slice_bytes result ≡ take offset (bytes self.old)) × (bytes self.new ≡ drop offset (bytes self.old)) };
+
+    /// All of the input, which it takes off.
+    fn finish(&mut self) -> Self::Slice
+        ensures { (slice_bytes result ≡ bytes self.old) × (bytes self.new ≡ []) };
+
+    /// Whether the input may be cut after `offset` bytes.
+    fn is_cut(&self, offset: usize) -> bool
+        ensures { (result ≡ true) ↔ Cuts (bytes self.now) offset };
+
+    /// Whether the input starts with these bytes.
+    fn starts_with_bytes(&self, literal: &[u8]) -> bool
+        ensures { (result ≡ true) ↔ specs.IsPrefix literal.now (bytes self.now) };
+
+    /// The byte at `index`, if there is one.
+    fn byte_at(&self, index: usize) -> Option<u8>
+        ensures { result ≡ item_at (bytes self.now) index };
+}
+
+impl<'a> Stream for &'a [u8] {
+    type Token = u8;
+    type Slice = &'a [u8];
+
+    ghost bytes = { λ s. s.now };
+    ghost slice_bytes = { λ s. s.now };
+    ghost Front = { λ bs t rest. bs ≡ t ∷ rest };
+    ghost Cuts = { λ bs n. n ≤ length bs };
+    ghost front_shorter = { specs.byte_shorter };
+
+    fn eof_offset(&self) -> usize {
+        self.len()
+    }
+
+    fn next_token(&mut self) -> Option<u8> {
+        match self.split_first() {
+            None => None,
+            Some((first, rest)) => {
+                *self = rest;
+                Some(*first)
+            }
+        }
+    }
+
+    fn next_slice(&mut self, offset: usize) -> &'a [u8] {
+        let (front, rest) = self.split_at(offset);
+        *self = rest;
+        front
+    }
+
+    fn finish(&mut self) -> &'a [u8] {
+        let all = *self;
+        *self = &[];
+        all
+    }
+
+    fn is_cut(&self, offset: usize) -> bool {
+        offset <= self.len()
+    }
+
+    fn starts_with_bytes(&self, literal: &[u8]) -> bool {
+        specs_starts_with(self, literal)
+    }
+
+    fn byte_at(&self, index: usize) -> Option<u8> {
+        if index < self.len() { Some(self[index]) } else { None }
+    }
+}
+
+/// Whether `bytes` starts with `literal`.
+fn specs_starts_with(bytes: &[u8], literal: &[u8]) -> bool
+    ensures { (result ≡ true) ↔ specs.IsPrefix literal.now bytes.now }
+{
+    if bytes.len() < literal.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < literal.len() {
+        if bytes[i] != literal[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+impl<'a> Stream for &'a str {
+    type Token = char;
+    type Slice = &'a str;
+
+    ghost bytes = { λ s. s.now };
+    ghost slice_bytes = { λ s. s.now };
+    ghost Front = { specs.utf8.IsFirst };
+    ghost Cuts = { specs.str.IsBoundary };
+    ghost front_shorter = { specs.char_shorter };
+
+    fn eof_offset(&self) -> usize {
+        self.len()
+    }
+
+    fn next_token(&mut self) -> Option<char> {
+        let mut chars = self.chars();
+        let c = chars.next();
+        *self = chars.as_str();
+        c
+    }
+
+    fn next_slice(&mut self, offset: usize) -> &'a str {
+        let (front, rest) = self.split_at(offset);
+        *self = rest;
+        front
+    }
+
+    fn finish(&mut self) -> &'a str {
+        let all = *self;
+        *self = "";
+        all
+    }
+
+    fn is_cut(&self, offset: usize) -> bool {
+        self.is_char_boundary(offset)
+    }
+
+    fn starts_with_bytes(&self, literal: &[u8]) -> bool {
+        specs_starts_with(self.as_bytes(), literal)
+    }
+
+    fn byte_at(&self, index: usize) -> Option<u8> {
+        let bytes = self.as_bytes();
+        if index < bytes.len() { Some(bytes[index]) } else { None }
+    }
+}
+
+/// How many times a parser may or must succeed: from `start` to `end`, both included.
+#[derive(Clone, Copy, PartialEq, Eq, Drop)]
+pub struct Range {
+    pub(crate) start: usize,
+    pub(crate) end: usize,
+}
+
+impl From<usize> for Range {
+    ghost from_gives = { λ fixed r. (r.start ≡ fixed) × (r.end ≡ fixed) };
+
+    fn from(fixed: usize) -> Range {
+        Range { start: fixed, end: fixed }
+    }
+}
+
+impl From<core::ops::RangeFrom<usize>> for Range {
+    ghost from_gives = { λ range r. (r.start ≡ range.start) × (r.end ≡ 18446744073709551615) };
+
+    fn from(range: core::ops::RangeFrom<usize>) -> Range {
+        Range { start: range.start, end: usize::MAX }
+    }
+}
+
+impl From<core::ops::RangeInclusive<usize>> for Range {
+    ghost from_gives = { λ range r. (r.start ≡ range.start) × (r.end ≡ range.end) };
+
+    fn from(range: core::ops::RangeInclusive<usize>) -> Range {
+        Range { start: *range.start(), end: *range.end() }
+    }
+}
+
+impl From<core::ops::Range<usize>> for Range {
+    ghost from_gives = { λ range r. (r.start ≡ range.start) × (r.end ≡ range.end - 1) };
+
+    fn from(range: core::ops::Range<usize>) -> Range {
+        Range { start: range.start, end: range.end.saturating_sub(1) }
+    }
+}
+
+impl From<core::ops::RangeFull> for Range {
+    ghost from_gives = { λ _ r. (r.start ≡ 0) × (r.end ≡ 18446744073709551615) };
+
+    fn from(_range: core::ops::RangeFull) -> Range {
+        Range { start: 0, end: usize::MAX }
+    }
+}
+
+impl From<core::ops::RangeTo<usize>> for Range {
+    ghost from_gives = { λ range r. (r.start ≡ 0) × (r.end ≡ range.end - 1) };
+
+    fn from(range: core::ops::RangeTo<usize>) -> Range {
+        Range { start: 0, end: range.end.saturating_sub(1) }
+    }
+}
+
+impl From<core::ops::RangeToInclusive<usize>> for Range {
+    ghost from_gives = { λ range r. (r.start ≡ 0) × (r.end ≡ range.end) };
+
+    fn from(range: core::ops::RangeToInclusive<usize>) -> Range {
+        Range { start: 0, end: range.end }
+    }
+}
+
+/// What `repeat` and `separated` collect their outputs in.
+pub trait Accumulate<level l, T> logic l {
+    /// What the accumulator holds of the items given to it.
+    ghost holds: { Self → List T → Type l } = { λ _ _. Unit {l} };
+
+    /// An empty accumulator.
+    fn initial() -> Self
+        ensures { holds result [] };
+
+    /// Adds an item.
+    fn accumulate(&mut self, item: T)
+        ensures { (items : List T) → holds self.old items → holds self.new (items ++ [ item ]) };
+}
+
+/// A `Vec` holds the items, in order.
+impl<T: Drop> Accumulate<T> for Vec<T> {
+    ghost holds = { specs.Same };
+
+    fn initial() -> Vec<T> {
+        Vec::new()
+    }
+
+    fn accumulate(&mut self, item: T) {
+        self.push(item);
+    }
+}
+
+/// `()` holds nothing.
+impl<T: Drop> Accumulate<T> for () {
+    ghost holds = { λ _ _. Unit };
+
+    fn initial() -> () {
+        ()
+    }
+
+    fn accumulate(&mut self, item: T) {
+        drop(item);
+    }
+}
+
+/// A `usize` counts the items, up to `usize::MAX`.
+impl<T: Drop> Accumulate<T> for usize {
+    ghost holds = { specs.Counts };
+
+    fn initial() -> usize {
+        0
+    }
+
+    fn accumulate(&mut self, item: T) {
+        drop(item);
+        if *self < usize::MAX {
+            *self += 1;
+        }
+    }
+}

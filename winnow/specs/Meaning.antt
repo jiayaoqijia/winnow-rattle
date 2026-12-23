@@ -1,0 +1,91 @@
+-- Copyright 2026 The winnow-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from Rattle.winnow.types use error-ErrMode, Backtrack, Cut
+from std.Bool use Bool, false, true, cond
+from std.List use List, [], ◌∷◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+from std.Logic use Lift
+from Prim.Native.Nat use ℕ, suc, zero, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from native.List use drop, get_elem?, length, take
+from RattleGenerated.Prelude use min
+from RattleGenerated.Prelude use Result, Ok, Err
+from RattleOwnership.References use MutValue
+
+abbrev pub is_backtrack : {E : Type 0} → error-ErrMode E → Bool
+is_backtrack (Backtrack _) = true
+is_backtrack (Cut _) = false
+
+abbrev pub cut : {E : Type 0} → error-ErrMode E → error-ErrMode E
+cut (Backtrack e) = Cut e
+cut (Cut e) = Cut e
+
+abbrev pub backtrack : {E : Type 0} → error-ErrMode E → error-ErrMode E
+backtrack (Backtrack e) = Backtrack e
+backtrack (Cut e) = Backtrack e
+
+-- A token taken off the front, or none from empty bytes.
+abbrev pub Takes : {T : Type 0} → (List ℕ → T → List ℕ → Type 0) → List ℕ → Option T → List ℕ → Type 0
+Takes Front bs (some t) rest = Front bs t rest
+Takes Front bs none rest = (bs ≡ []) × (rest ≡ bs)
+
+abbrev pub inner : {E : Type 0} → error-ErrMode E → E
+inner (Backtrack e) = e
+inner (Cut e) = e
+
+-- A `Backtrack`, with any error.
+abbrev pub IsBacktrack : {O E : Type 0} → Result O (error-ErrMode E) → Type 0
+IsBacktrack (Ok _) = ⊥
+IsBacktrack (Err (Backtrack _)) = Unit {0}
+IsBacktrack (Err (Cut _)) = ⊥
+
+abbrev pub Any : {T E : Type 0} → (List ℕ → T → List ℕ → Type 0) → List ℕ → Result T (error-ErrMode E) → List ℕ → Type 0
+Any Front bs (Ok t) rest = Front bs t rest
+Any {T} Front bs (Err e) rest = IsBacktrack {O = T} (Err e) × (bs ≡ []) × (rest ≡ bs)
+
+-- A `Cut`, with any error.
+abbrev pub IsCut : {O E : Type 0} → Result O (error-ErrMode E) → Type 0
+IsCut (Ok _) = ⊥
+IsCut (Err (Backtrack _)) = ⊥
+IsCut (Err (Cut _)) = Unit {0}
+
+-- What `map` does to a result: an `Ok` goes through the function, and an error stays.
+abbrev pub Maps {ℓ} : {O O2 E G : Type 0} → (G → O → O2 → G → Type ℓ) → G → Result O E → Result O2 E → G → Type ℓ
+Maps post g (Ok o) r after = (o2 : _) × post g o o2 after × Lift {0, ℓ} (r ≡ Ok o2)
+Maps post g (Err e) r after = Lift {0, ℓ} ((r ≡ Err e) × (after ≡ g))
+
+-- That `bs` starts with `literal`.
+abbrev pub IsPrefix : List ℕ → List ℕ → Type 0
+IsPrefix literal bs = take (length literal) bs ≡ literal
+
+-- A set whose test is a function.
+abbrev pub Exactly {ℓ} : {S T : Type 0} → (S → T → Bool) → S → T → Bool → Type ℓ
+Exactly f s t b = Lift {0, ℓ} (b ≡ f s t)
+
+-- The set of two: the first says `true`, or else what the second says.
+abbrev pub EitherSays {ℓ} : {A B T : Type 0} → (A → T → Bool → Type ℓ) → (B → T → Bool → Type ℓ) → A × B → T → Bool
+    → Type ℓ
+EitherSays sa sb s t b = (first : Bool) × sa s.0 t first × cond first (Lift {0, ℓ} (b ≡ true)) (sb s.1 t b)
+
+-- The parser after is the one before.
+abbrev pub Kept {ℓ} : {S : Type 0} → S → S → Type ℓ
+Kept a b = Lift {0, ℓ} (a ≡ b)
+
+-- A parser that keeps no state: what it does to the bytes of the input, and it is the same after.
+abbrev pub Pure {ℓ} : {I P O E : Type 0} → (I → List ℕ) → (P → List ℕ → Result O (error-ErrMode E) → List ℕ → Type ℓ)
+    → P → MutValue I → Result O (error-ErrMode E) → P → Type ℓ
+Pure bytes does p input r after = does p (bytes input.old) r (bytes input.new) × Lift {0, ℓ} (after ≡ p)
+
+-- The same, for a relation of the lowest level.
+abbrev pub Plain {ℓ} : {I P O E : Type 0} → (I → List ℕ) → (P → List ℕ → Result O (error-ErrMode E) → List ℕ → Type 0)
+    → P → MutValue I → Result O (error-ErrMode E) → P → Type ℓ
+Plain bytes does p input r after = Lift {0, ℓ} (does p (bytes input.old) r (bytes input.new) × (after ≡ p))
+
+-- What a `Vec` accumulator holds: the list itself.
+abbrev pub Same {ℓ} : {T : Type 0} → List T → List T → Type ℓ
+Same v ts = Lift {0, ℓ} (v ≡ ts)
+
+-- What a `usize` accumulator holds: the number of items, up to the largest `usize`.
+abbrev pub Counts {ℓ} : {T : Type 0} → ℕ → List T → Type ℓ
+Counts n ts = Lift {0, ℓ} (n ≡ min (length ts) 18446744073709551615)

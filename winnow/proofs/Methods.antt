@@ -1,0 +1,48 @@
+-- Copyright 2026 The winnow-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod Methods ⦃this_target : ThisTarget⦄ where
+
+from Rattle.winnow.crate.needs use parser-Parser-parse-returns-goal
+from Rattle.winnow.specs use length-zero, mv
+from RattleGenerated.Prelude use Err, Ok, inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from std.List use []
+from native.List use length
+from Prim.Native.Nat use ◌-◌
+
+pub parser-Parser-parse-returns {𝓁} : parser-Parser-parse-returns-goal {𝓁}
+parser-Parser-parse-returns generics known =
+    let R = generics.Self-Parser.runs in
+    let bytes = generics.I-Stream.bytes in
+    let i = known.args.input in
+    let j = known.borrow-parse_next.new in
+    let first = known.parse_next-got in
+    let before = known.eof_offset-before.ensures.value in
+    let after = known.eof_offset-after.ensures.value in
+    let off : known.if-after-before.offset ≡ length (bytes i) - length (bytes j) = elim known.if-after-before.branch [
+      | inl way ↦ omega (way.offset-is, way.offset.is, way.if-after-before.is, before, after)
+      | inr way ↦ omega (way.offset-is, way.if-after-before.is, before, after)
+      ] in
+    elim known.match-got.branch [
+    | inl way ↦
+        let o = way.in-Ok.field-0 in
+        let fact : R known.args.self.old (mv i j) (Ok o) known.args.self.new =
+          subst (λ x. R known.args.self.old (mv i j) x known.args.self.new) way.in-Ok.is first.ensures.value in
+        elim way.if-after-eq0.branch [
+        | inl w ↦
+            rw (way.value-is, w.value-is)
+              (j, fact, record { lower = length-zero (bytes j) (sym after ∙ w.if-after-eq0.is) })
+        | inr w ↦
+            rw (way.value-is, w.value-is, w.new.ensures.value)
+              (j, record { lower = off },
+               inr (o, fact, record { lower = λ e. w.if-after-eq0.is (after ∙ ap length e) }))
+        ]
+    | inr way ↦
+        let e = way.in-Err.field-0 in
+        let fact : R known.args.self.old (mv i j) (Err e) known.args.self.new =
+          subst (λ x. R known.args.self.old (mv i j) x known.args.self.new) way.in-Err.is first.ensures.value in
+        rw (way.value-is, way.new-in-Err.ensures.value)
+          (j, record { lower = off }, inl (e, fact, record { lower = way.into_inner.ensures.value }))
+    ]

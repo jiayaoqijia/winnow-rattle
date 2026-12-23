@@ -1,0 +1,506 @@
+-- Copyright 2026 The winnow-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod Combinators ⦃this_target : ThisTarget⦄ where
+
+from Rattle.winnow.crate.needs use
+    combinator-impl-Parser-I-C-E-for-Separated-P-S-O-O2-C-parse_next-returns-then-least-eq0-goal, combinator-impl-Parser-I-C-E-for-Separated-P-S-O-O2-C-parse_next-items-init-goal, combinator-impl-Parser-I-C-E-for-Separated-P-S-O-O2-C-parse_next-returns-then-eof_offset-len-goal, combinator-impl-Parser-I-C-E-for-Separated-P-S-O-O2-C-parse_next-returns-then-count-least-goal, combinator-impl-Parser-I-C-E-for-Separated-P-S-O-O2-C-parse_next-returns-in-Backtrack-2-goal, combinator-impl-Parser-I-C-E-for-Separated-P-S-O-O2-C-parse_next-returns-in-Cut-2-goal, combinator-impl-Parser-I-C-E-for-Separated-P-S-O-O2-C-parse_next-returns-then-count-least-2-goal, combinator-impl-Parser-I-C-E-for-Separated-P-S-O-O2-C-parse_next-returns-in-Backtrack-3-goal, combinator-impl-Parser-I-C-E-for-Separated-P-S-O-O2-C-parse_next-returns-in-Cut-3-goal, combinator-impl-Parser-I-C-E-for-Separated-P-S-O-O2-C-parse_next-items-preserved-goal, combinator-impl-Parser-I-C-E-for-Separated-P-S-O-O2-C-parse_next-returns-goal,
+    combinator-impl-Parser-I-C-E-for-Repeat-P-O-C-parse_next-returns-then-eof_offset-len-goal,
+    combinator-impl-Parser-I-C-E-for-Repeat-P-O-C-parse_next-returns-then-count-least-goal, combinator-impl-Parser-I-C-E-for-Repeat-P-O-C-parse_next-returns-in-Backtrack-goal, combinator-impl-Parser-I-C-E-for-Repeat-P-O-C-parse_next-returns-in-Cut-goal,
+    combinator-impl-Parser-I-C-E-for-Repeat-P-O-C-parse_next-rounds-preserved-goal, combinator-impl-Parser-I-C-E-for-Repeat-P-O-C-parse_next-returns-goal, combinator-impl-Parser-I-Option-O-E-for-Opt-P-parse_next-returns-goal, combinator-impl-Parser-I-O-E-for-CutErr-P-parse_next-returns-goal,
+    combinator-impl-Parser-I-O-E-for-Alt-P1-P2-P3-parse_next-returns-goal, combinator-impl-Parser-I-O-E-for-Alt-P1-P2-parse_next-returns-goal
+from Rattle.winnow.specs use sep-snoc, rounds-snoc, length-snoc, Alt2, Cuts, cuts-cut, IsBacktrack, Passes, mv, passes-refl, alt-first, alt-second, passes-same
+from RattleGenerated.Prelude use Err, Ok, inl, inr
+from Rattle.winnow.types use Backtrack
+from std.Path use ap, refl, subst, sym, ◌∙◌
+from std.Logic use ◌≢◌
+from std.List use [], ◌++◌, ◌∷◌
+from native.List use length
+
+pub combinator-impl-Parser-I-O-E-for-Alt-P1-P2-parse_next-returns {𝓁} : combinator-impl-Parser-I-O-E-for-Alt-P1-P2-parse_next-returns-goal {𝓁}
+combinator-impl-Parser-I-O-E-for-Alt-P1-P2-parse_next-returns generics known =
+    let R1 = generics.P1-Parser.runs in
+    let R2 = generics.P2-Parser.runs in
+    let alts = known.fields_of-self.alternatives in
+    let first = known.parse_next in
+    rw (known.fields_of-self.is, known.end-self)
+      (elim known.after-match-parse_next.branch [
+      | inr way ↦
+          let nb : ¬ IsBacktrack first.result = elim way.not-in-Err.branch [
+            | inl w ↦ rw (w.in-Ok.is) (λ b. b)
+            | inr w ↦ rw (w.in-Err.is, w.in-Cut.is) (λ b. b)
+            ] in
+          let fact : R1 alts.0 known.args.input first.result known.borrow-parse_next-2.new =
+            subst (λ n. R1 alts.0 (mv known.args.input.old n) first.result known.borrow-parse_next-2.new)
+              (sym way.end-input) first.ensures.value in
+          rw (way.value-2-is, way.self-alternatives-field-1-is)
+            (alt-first R1 R2 alts known.args.input first.result known.borrow-parse_next-2.new fact nb)
+      | inl way ↦
+          let second = way.parse_next-in-Backtrack in
+          let inner = way.after-match-parse_next-in-Backtrack in
+          let b1 : IsBacktrack first.result = rw (way.in-Err.is, way.in-Backtrack.is) tt in
+          let pass : Passes second.result inner.value-2 = elim inner.branch [
+            | inl w ↦ rw (w.value-2-is, w.in-Err-parse_next.is, w.in-Backtrack-parse_next.is) tt
+            | inr w ↦
+                let nb : ¬ IsBacktrack second.result = elim w.not-in-Err-in-Backtrack.branch [
+                  | inl v ↦ rw (v.in-Ok-parse_next.is) (λ b. b)
+                  | inr v ↦ rw (v.in-Err-parse_next.is, v.in-Cut-parse_next.is) (λ b. b)
+                  ] in
+                rw (w.value-2-is) (passes-same second.result nb)
+            ] in
+          rw (way.value-2-is, way.self-alternatives-field-1-is)
+            (alt-second R1 R2 alts known.args.input known.borrow-parse_next.new first.result second.result inner.value-2
+              known.borrow-parse_next-2.new way.borrow-parse_next-in-Backtrack-2.new first.ensures.value b1
+              second.ensures.value pass)
+      ])
+
+pub combinator-impl-Parser-I-O-E-for-Alt-P1-P2-P3-parse_next-returns {𝓁} : combinator-impl-Parser-I-O-E-for-Alt-P1-P2-P3-parse_next-returns-goal {𝓁}
+combinator-impl-Parser-I-O-E-for-Alt-P1-P2-P3-parse_next-returns generics known =
+    let R1 = generics.P1-Parser.runs in
+    let R2 = generics.P2-Parser.runs in
+    let R3 = generics.P3-Parser.runs in
+    let alts = known.fields_of-self.alternatives in
+    let first = known.parse_next in
+    rw (known.fields_of-self.is, known.end-self)
+      (elim known.after-match-parse_next.branch [
+      | inr way ↦
+          let nb : ¬ IsBacktrack first.result = elim way.not-in-Err.branch [
+            | inl w ↦ rw (w.in-Ok.is) (λ b. b)
+            | inr w ↦ rw (w.in-Err.is, w.in-Cut.is) (λ b. b)
+            ] in
+          let fact : R1 alts.0 known.args.input first.result known.borrow-parse_next-2.new =
+            subst (λ n. R1 alts.0 (mv known.args.input.old n) first.result known.borrow-parse_next-2.new)
+              (sym way.end-input) first.ensures.value in
+          rw (way.value-2-is, way.self-alternatives-field-1-is, way.self-alternatives-field-2-is)
+            (alt-first R1 (Alt2 R2 R3) (alts.0, (alts.1, alts.2)) known.args.input first.result
+              known.borrow-parse_next-2.new fact nb)
+      | inl way ↦
+          let second = way.parse_next-in-Backtrack in
+          let inner = way.after-match-parse_next-in-Backtrack in
+          let b1 : IsBacktrack first.result = rw (way.in-Err.is, way.in-Backtrack.is) tt in
+          let rest : Alt2 R2 R3 (alts.1, alts.2) known.args.input inner.value-2
+              (way.borrow-parse_next-in-Backtrack-2.new, inner.self-alternatives-field-2) =
+            elim inner.branch [
+            | inr w ↦
+                let nb : ¬ IsBacktrack second.result = elim w.not-in-Err-in-Backtrack.branch [
+                  | inl v ↦ rw (v.in-Ok-parse_next.is) (λ b. b)
+                  | inr v ↦ rw (v.in-Err-parse_next.is, v.in-Cut-parse_next.is) (λ b. b)
+                  ] in
+                let fact : R2 alts.1 known.args.input second.result way.borrow-parse_next-in-Backtrack-2.new =
+                  subst (λ n. R2 alts.1 (mv known.args.input.old n) second.result
+                      way.borrow-parse_next-in-Backtrack-2.new)
+                    (sym w.end-input) second.ensures.value in
+                rw (w.value-2-is, w.self-alternatives-field-2-is)
+                  (alt-first R2 R3 (alts.1, alts.2) known.args.input second.result
+                    way.borrow-parse_next-in-Backtrack-2.new fact nb)
+            | inl w ↦
+                let third = w.parse_next-in-Backtrack-2 in
+                let inner2 = w.after-match-parse_next-in-Backtrack-2 in
+                let b2 : IsBacktrack second.result = rw (w.in-Err-parse_next.is, w.in-Backtrack-parse_next.is) tt in
+                let pass : Passes third.result inner2.value-2 = elim inner2.branch [
+                  | inl v ↦ rw (v.value-2-is, v.in-Err-parse_next-2.is, v.in-Backtrack-parse_next-2.is) tt
+                  | inr v ↦ rw (v.value-2-is) (passes-refl third.result)
+                  ] in
+                rw (w.value-2-is, w.self-alternatives-field-2-is)
+                  (alt-second R2 R3 (alts.1, alts.2) known.args.input way.borrow-parse_next-in-Backtrack.new
+                    second.result third.result inner2.value-2 way.borrow-parse_next-in-Backtrack-2.new
+                    w.borrow-parse_next-in-Backtrack-4.new second.ensures.value b2 third.ensures.value pass)
+            ] in
+          rw (way.value-2-is, way.self-alternatives-field-1-is, way.self-alternatives-field-2-is)
+            (alt-second R1 (Alt2 R2 R3) (alts.0, (alts.1, alts.2)) known.args.input known.borrow-parse_next.new
+              first.result inner.value-2 inner.value-2 known.borrow-parse_next-2.new
+              (way.borrow-parse_next-in-Backtrack-2.new, inner.self-alternatives-field-2) first.ensures.value b1 rest
+              (passes-refl inner.value-2))
+      ])
+
+pub combinator-impl-Parser-I-Option-O-E-for-Opt-P-parse_next-returns {𝓁} : combinator-impl-Parser-I-Option-O-E-for-Opt-P-parse_next-returns-goal {𝓁}
+combinator-impl-Parser-I-Option-O-E-for-Opt-P-parse_next-returns generics known =
+    let R = generics.P-Parser.runs in
+    let parser = known.fields_of-self.parser in
+    let after = known.borrow-parse_next-2.new in
+    let old = known.args.input.old in
+    let first = known.parse_next in
+    rw (known.fields_of-self.is, known.end-self)
+      (elim known.match-parse_next.branch [
+      | inl way ↦
+          let fact : R parser (mv old known.borrow-parse_next.new) (Ok way.in-Ok.field-0) after =
+            subst (λ x. R parser (mv old known.borrow-parse_next.new) x after) way.in-Ok.is first.ensures.value in
+          rw (way.value-2-is)
+            (subst (λ n. R parser (mv old n) (Ok way.in-Ok.field-0) after) (sym (known.end-input ∙ way.input-is)) fact)
+      | inr way ↦
+          elim way.match-parse_next-in-Err.branch [
+          | inl w ↦
+              rw (way.value-2-is, w.value-2-is)
+                (known.borrow-parse_next.new, first.result, first.ensures.value,
+                 record { lower = (rw (way.in-Err.is, w.in-Backtrack.is) tt,
+                   known.end-input ∙ way.input-is ∙ w.input-is) })
+          | inr w ↦
+              let fact : R parser (mv old known.borrow-parse_next.new) (Err way.in-Err.field-0) after =
+                subst (λ x. R parser (mv old known.borrow-parse_next.new) x after) way.in-Err.is first.ensures.value in
+              rw (way.value-2-is, w.value-2-is)
+                (subst (λ n. R parser (mv old n) (Err way.in-Err.field-0) after)
+                   (sym (known.end-input ∙ way.input-is ∙ w.input-is)) fact,
+                 record { lower = rw (w.in-Cut.is) tt })
+          ]
+      ])
+
+pub combinator-impl-Parser-I-O-E-for-CutErr-P-parse_next-returns {𝓁} : combinator-impl-Parser-I-O-E-for-CutErr-P-parse_next-returns-goal {𝓁}
+combinator-impl-Parser-I-O-E-for-CutErr-P-parse_next-returns generics known =
+    let first = known.parse_next in
+    let cuts : Cuts first.result known.match-parse_next.value = elim known.match-parse_next.branch [
+      | inl way ↦ rw (way.value-is, way.in-Ok.is) refl
+      | inr way ↦ rw (way.value-is, way.cut.ensures.value, way.in-Err.is) (cuts-cut way.in-Err.field-0)
+      ] in
+    rw (known.fields_of-self.is, known.end-self) (first.result, first.ensures.value, record { lower = cuts })
+
+pub combinator-impl-Parser-I-C-E-for-Repeat-P-O-C-parse_next-returns-then-eof_offset-len {𝓁} : combinator-impl-Parser-I-C-E-for-Repeat-P-O-C-parse_next-returns-then-eof_offset-len-goal {𝓁}
+combinator-impl-Parser-I-C-E-for-Repeat-P-O-C-parse_next-returns-then-eof_offset-len generics known =
+    let R = generics.P-Parser.runs in
+    let bytes = generics.I-Stream.bytes in
+    let inv = known.rounds.invariant in
+    let p2 = known.rounds.self-parser in
+    let j = known.rounds.input in
+    let o = known.in-Ok.field-0 in
+    let fact : R p2 (mv j known.borrow-parse_next.new) (Ok o) known.borrow-parse_next-2.new =
+      subst (λ x. R p2 (mv j known.borrow-parse_next.new) x known.borrow-parse_next-2.new) known.in-Ok.is
+        known.parse_next.ensures.value in
+    let fact2 : R p2 (mv j known.args.input.new) (Ok o) known.borrow-parse_next-2.new =
+      subst (λ n. R p2 (mv j n) (Ok o) known.borrow-parse_next-2.new) (sym known.end-input) fact in
+    rw (known.fields_of-self.is, known.end-self)
+      (record { lower = (refl, refl) },
+       inr (inv.0, j, p2, inv.1, record { lower = (known.if-most-least.is, omega (inv.3, known.rounds-test.is)) },
+         inl (o, fact2,
+           record { lower = (omega (known.eof_offset.ensures.value, known.eof_offset-len.ensures.value,
+               known.if-eof_offset-len.is, ap (λ x. length (bytes x)) known.end-input), tt) })))
+
+pub combinator-impl-Parser-I-C-E-for-Repeat-P-O-C-parse_next-returns-then-count-least {𝓁} : combinator-impl-Parser-I-C-E-for-Repeat-P-O-C-parse_next-returns-then-count-least-goal {𝓁}
+combinator-impl-Parser-I-C-E-for-Repeat-P-O-C-parse_next-returns-then-count-least generics known =
+    let R = generics.P-Parser.runs in
+    let inv = known.rounds.invariant in
+    let p2 = known.rounds.self-parser in
+    let j = known.rounds.input in
+    let b = known.in-Backtrack.field-0 in
+    let after = known.borrow-parse_next-2.new in
+    let fact : R p2 (mv j known.borrow-parse_next.new) (Err known.in-Err.field-0) after =
+      subst (λ x. R p2 (mv j known.borrow-parse_next.new) x after) known.in-Err.is known.parse_next.ensures.value in
+    let fact2 : R p2 (mv j known.borrow-parse_next.new) (Err (Backtrack b)) after =
+      subst (λ x. R p2 (mv j known.borrow-parse_next.new) (Err x) after) known.in-Backtrack.is fact in
+    let fact3 : R p2 (mv j known.args.input.new) (Err (Backtrack b)) after =
+      subst (λ n. R p2 (mv j n) (Err (Backtrack b)) after) (sym known.end-input) fact2 in
+    rw (known.fields_of-self.is, known.end-self)
+      (record { lower = (refl, refl) },
+       inr (inv.0, j, p2, inv.1, record { lower = (known.if-most-least.is, omega (inv.3, known.rounds-test.is)) },
+         inr (fact3, record { lower = inr (tt, omega (inv.3, known.if-count-least.is)) })))
+
+pub combinator-impl-Parser-I-C-E-for-Repeat-P-O-C-parse_next-returns-in-Backtrack {𝓁} : combinator-impl-Parser-I-C-E-for-Repeat-P-O-C-parse_next-returns-in-Backtrack-goal {𝓁}
+combinator-impl-Parser-I-C-E-for-Repeat-P-O-C-parse_next-returns-in-Backtrack generics known =
+    let inv = known.rounds.invariant in
+    let b1 : IsBacktrack known.parse_next.result = rw (known.in-Err.is, known.in-Backtrack.is) tt in
+    rw (known.fields_of-self.is, known.end-self)
+      (inv.0, known.rounds.input, known.rounds.self-parser, inv.1, inv.2,
+       record { lower = (refl, refl, omega (inv.3, known.if-count-least.is), omega (inv.3, inv.4, inv.6),
+         known.end-input) },
+       inr (known.borrow-parse_next.new, known.parse_next.result, known.parse_next.ensures.value,
+         record { lower = (omega (inv.3, known.rounds-test.is), b1) }))
+
+pub combinator-impl-Parser-I-C-E-for-Repeat-P-O-C-parse_next-returns-in-Cut {𝓁} : combinator-impl-Parser-I-C-E-for-Repeat-P-O-C-parse_next-returns-in-Cut-goal {𝓁}
+combinator-impl-Parser-I-C-E-for-Repeat-P-O-C-parse_next-returns-in-Cut generics known =
+    let R = generics.P-Parser.runs in
+    let inv = known.rounds.invariant in
+    let p2 = known.rounds.self-parser in
+    let j = known.rounds.input in
+    let after = known.borrow-parse_next-2.new in
+    let fact : R p2 (mv j known.borrow-parse_next.new) (Err known.in-Err.field-0) after =
+      subst (λ x. R p2 (mv j known.borrow-parse_next.new) x after) known.in-Err.is known.parse_next.ensures.value in
+    let fact2 : R p2 (mv j known.args.input.new) (Err known.in-Err.field-0) after =
+      subst (λ n. R p2 (mv j n) (Err known.in-Err.field-0) after) (sym known.end-input) fact in
+    rw (known.fields_of-self.is, known.end-self)
+      (record { lower = (refl, refl) },
+       inr (inv.0, j, p2, inv.1, record { lower = (known.if-most-least.is, omega (inv.3, known.rounds-test.is)) },
+         inr (fact2, record { lower = inl (rw (known.in-Cut.is) tt) })))
+
+pub combinator-impl-Parser-I-C-E-for-Repeat-P-O-C-parse_next-rounds-preserved {𝓁} : combinator-impl-Parser-I-C-E-for-Repeat-P-O-C-parse_next-rounds-preserved-goal {𝓁}
+combinator-impl-Parser-I-C-E-for-Repeat-P-O-C-parse_next-rounds-preserved generics known =
+    let R = generics.P-Parser.runs in
+    let bytes = generics.I-Stream.bytes in
+    let inv = known.rounds.invariant in
+    let p2 = known.rounds.self-parser in
+    let j = known.rounds.input in
+    let k = known.borrow-parse_next.new in
+    let o = known.in-Ok.field-0 in
+    let fact : R p2 (mv j k) (Ok o) known.borrow-parse_next-2.new =
+      subst (λ x. R p2 (mv j k) x known.borrow-parse_next-2.new) known.in-Ok.is known.parse_next.ensures.value in
+    let prog : length (bytes k) ≢ length (bytes j) = λ same.
+      known.if-eof_offset-len.is (known.eof_offset.ensures.value ∙ same ∙ sym known.eof_offset-len.ensures.value) in
+    (inv.0 ++ [ o ],
+     rounds-snoc bytes R known.fields_of-self.parser known.args.input.old inv.0 j p2 k o known.borrow-parse_next-2.new
+       inv.1 fact prog,
+     known.accumulate.ensures.value inv.0 inv.2,
+     omega (length-snoc inv.0 o, inv.3, known.count.is),
+     omega (known.count.is, known.rounds-test.is, inv.6),
+     inv.5, inv.6, inv.7)
+
+pub combinator-impl-Parser-I-C-E-for-Repeat-P-O-C-parse_next-returns {𝓁} : combinator-impl-Parser-I-C-E-for-Repeat-P-O-C-parse_next-returns-goal {𝓁}
+combinator-impl-Parser-I-C-E-for-Repeat-P-O-C-parse_next-returns generics known =
+    let inv = known.rounds.invariant in
+    rw (known.fields_of-self.is, known.end-self)
+      (inv.0, known.rounds.input, known.rounds.self-parser, inv.1, inv.2,
+       record { lower = (refl, refl, omega (inv.3, inv.4, inv.6, inv.7, known.rounds-test.is),
+         omega (inv.3, inv.4, inv.6), known.end-input) },
+       inl (record { lower = (omega (inv.3, inv.4, inv.6, known.rounds-test.is), refl) }))
+
+pub combinator-impl-Parser-I-C-E-for-Separated-P-S-O-O2-C-parse_next-returns-then-least-eq0 {𝓁} : combinator-impl-Parser-I-C-E-for-Separated-P-S-O-O2-C-parse_next-returns-then-least-eq0-goal {𝓁}
+combinator-impl-Parser-I-C-E-for-Separated-P-S-O-O2-C-parse_next-returns-then-least-eq0 generics known =
+    let b1 : IsBacktrack known.parse_next.result = rw (known.in-Err.is, known.in-Backtrack.is) tt in
+    rw (known.fields_of-self.is, known.end-self)
+      (record { lower = (refl, refl) },
+       inr (inl (known.borrow-parse_next.new, known.parse_next.result, known.parse_next.ensures.value,
+         record { lower = (b1, known.if-least-eq0.is, omega (known.if-most-eq0.is), known.end-input, refl) },
+         known.initial-acc.ensures.value)))
+
+pub combinator-impl-Parser-I-C-E-for-Separated-P-S-O-O2-C-parse_next-items-init {𝓁} : combinator-impl-Parser-I-C-E-for-Separated-P-S-O-O2-C-parse_next-items-init-goal {𝓁}
+combinator-impl-Parser-I-C-E-for-Separated-P-S-O-O2-C-parse_next-items-init generics known =
+    let R = generics.P-Parser.runs in
+    let o = known.in-Ok.field-0 in
+    (o, known.borrow-parse_next.new, known.borrow-parse_next-2.new,
+     subst (λ y. R y.2 (mv known.args.input.old known.borrow-parse_next.new) (Ok o) known.borrow-parse_next-2.new)
+       (sym known.fields_of-self.is)
+       (subst (λ x. R known.fields_of-self.parser (mv known.args.input.old known.borrow-parse_next.new) x
+           known.borrow-parse_next-2.new) known.in-Ok.is known.parse_next.ensures.value),
+     [], record { lower = (refl, refl, refl) },
+     known.accumulate.ensures.value [] known.initial-acc.ensures.value,
+     refl, omega (known.if-most-eq0.is), refl, refl, known.if-most-least.is)
+
+pub combinator-impl-Parser-I-C-E-for-Separated-P-S-O-O2-C-parse_next-returns-then-eof_offset-len {𝓁} : combinator-impl-Parser-I-C-E-for-Separated-P-S-O-O2-C-parse_next-returns-then-eof_offset-len-goal {𝓁}
+combinator-impl-Parser-I-C-E-for-Separated-P-S-O-O2-C-parse_next-returns-then-eof_offset-len generics known =
+    let R = generics.P-Parser.runs in
+    let Sr = generics.S-Parser.runs in
+    let bytes = generics.I-Stream.bytes in
+    let inv = known.items.invariant in
+    let j = known.items.input in
+    let p2 = known.items.self-parser in
+    let s2 = known.items.self-separator in
+    let first : R known.fields_of-self.parser (mv known.args.input.old inv.1) (Ok inv.0) inv.2 =
+      subst (λ x. R x.2 (mv known.args.input.old inv.1) (Ok inv.0) inv.2) known.fields_of-self.is inv.3 in
+    let b3 = known.borrow-parse_next-3.new in
+    let b4 = known.borrow-parse_next-4.new in
+    let o2 = known.in-Ok-parse_next.field-0 in
+    let sok : Sr s2 (mv j b3) (Ok o2) b4 =
+      subst (λ x. Sr s2 (mv j b3) x b4) known.in-Ok-parse_next.is known.parse_next-2.ensures.value in
+    rw (known.fields_of-self.is, known.end-self)
+      (record { lower = (refl, refl) },
+       inr (inr (inv.0, inv.1, inv.2, first, inv.4, j, p2, s2, inv.5, record { lower = (known.if-most-least.is, omega (inv.7, known.items-test.is)) },
+         inr (inl (o2, subst (λ n. Sr s2 (mv j n) (Ok o2) b4) (sym known.end-input) sok,
+           record { lower = (refl, omega (known.eof_offset.ensures.value, known.eof_offset-len.ensures.value,
+             known.if-eof_offset-len.is, ap (λ x. length (bytes x)) known.end-input), tt) })))))
+
+pub combinator-impl-Parser-I-C-E-for-Separated-P-S-O-O2-C-parse_next-returns-then-count-least {𝓁} : combinator-impl-Parser-I-C-E-for-Separated-P-S-O-O2-C-parse_next-returns-then-count-least-goal {𝓁}
+combinator-impl-Parser-I-C-E-for-Separated-P-S-O-O2-C-parse_next-returns-then-count-least generics known =
+    let R = generics.P-Parser.runs in
+    let Sr = generics.S-Parser.runs in
+    let bytes = generics.I-Stream.bytes in
+    let inv = known.items.invariant in
+    let j = known.items.input in
+    let p2 = known.items.self-parser in
+    let s2 = known.items.self-separator in
+    let first : R known.fields_of-self.parser (mv known.args.input.old inv.1) (Ok inv.0) inv.2 =
+      subst (λ x. R x.2 (mv known.args.input.old inv.1) (Ok inv.0) inv.2) known.fields_of-self.is inv.3 in
+    let b3 = known.borrow-parse_next-3.new in
+    let b4 = known.borrow-parse_next-4.new in
+    let e0 = known.in-Err-parse_next.field-0 in
+    let b = known.in-Backtrack-parse_next.field-0 in
+    let s1 : Sr s2 (mv j b3) (Err e0) b4 =
+      subst (λ x. Sr s2 (mv j b3) x b4) known.in-Err-parse_next.is known.parse_next-2.ensures.value in
+    let s2f : Sr s2 (mv j b3) (Err (Backtrack b)) b4 =
+      subst (λ x. Sr s2 (mv j b3) (Err x) b4) known.in-Backtrack-parse_next.is s1 in
+    rw (known.fields_of-self.is, known.end-self)
+      (record { lower = (refl, refl) },
+       inr (inr (inv.0, inv.1, inv.2, first, inv.4, j, p2, s2, inv.5, record { lower = (known.if-most-least.is, omega (inv.7, known.items-test.is)) },
+         inl (subst (λ n. Sr s2 (mv j n) (Err (Backtrack b)) b4) (sym known.end-input) s2f,
+           record { lower = (refl, inr (tt, omega (inv.7, known.if-count-least.is))) }))))
+
+pub combinator-impl-Parser-I-C-E-for-Separated-P-S-O-O2-C-parse_next-returns-in-Backtrack-2 {𝓁} : combinator-impl-Parser-I-C-E-for-Separated-P-S-O-O2-C-parse_next-returns-in-Backtrack-2-goal {𝓁}
+combinator-impl-Parser-I-C-E-for-Separated-P-S-O-O2-C-parse_next-returns-in-Backtrack-2 generics known =
+    let R = generics.P-Parser.runs in
+    let Sr = generics.S-Parser.runs in
+    let bytes = generics.I-Stream.bytes in
+    let inv = known.items.invariant in
+    let j = known.items.input in
+    let p2 = known.items.self-parser in
+    let s2 = known.items.self-separator in
+    let first : R known.fields_of-self.parser (mv known.args.input.old inv.1) (Ok inv.0) inv.2 =
+      subst (λ x. R x.2 (mv known.args.input.old inv.1) (Ok inv.0) inv.2) known.fields_of-self.is inv.3 in
+    let b3 = known.borrow-parse_next-3.new in
+    let b4 = known.borrow-parse_next-4.new in
+    let bt : IsBacktrack known.parse_next-2.result =
+      rw (known.in-Err-parse_next.is, known.in-Backtrack-parse_next.is) tt in
+    rw (known.fields_of-self.is, known.end-self)
+      (record { lower = (refl, refl) },
+       inr (inr (inv.0, inv.1, inv.2, first, inv.4, j, p2, s2, inv.5, inv.6,
+         record { lower = (omega (inv.7, known.if-count-least.is), omega (inv.7, inv.8, inv.10), known.end-input) },
+         inr (inl (b3, known.parse_next-2.result, known.parse_next-2.ensures.value,
+           record { lower = (bt, refl, omega (inv.7, known.items-test.is)) })))))
+
+pub combinator-impl-Parser-I-C-E-for-Separated-P-S-O-O2-C-parse_next-returns-in-Cut-2 {𝓁} : combinator-impl-Parser-I-C-E-for-Separated-P-S-O-O2-C-parse_next-returns-in-Cut-2-goal {𝓁}
+combinator-impl-Parser-I-C-E-for-Separated-P-S-O-O2-C-parse_next-returns-in-Cut-2 generics known =
+    let R = generics.P-Parser.runs in
+    let Sr = generics.S-Parser.runs in
+    let bytes = generics.I-Stream.bytes in
+    let inv = known.items.invariant in
+    let j = known.items.input in
+    let p2 = known.items.self-parser in
+    let s2 = known.items.self-separator in
+    let first : R known.fields_of-self.parser (mv known.args.input.old inv.1) (Ok inv.0) inv.2 =
+      subst (λ x. R x.2 (mv known.args.input.old inv.1) (Ok inv.0) inv.2) known.fields_of-self.is inv.3 in
+    let b3 = known.borrow-parse_next-3.new in
+    let b4 = known.borrow-parse_next-4.new in
+    let e0 = known.in-Err-parse_next.field-0 in
+    let s1 : Sr s2 (mv j b3) (Err e0) b4 =
+      subst (λ x. Sr s2 (mv j b3) x b4) known.in-Err-parse_next.is known.parse_next-2.ensures.value in
+    rw (known.fields_of-self.is, known.end-self)
+      (record { lower = (refl, refl) },
+       inr (inr (inv.0, inv.1, inv.2, first, inv.4, j, p2, s2, inv.5, record { lower = (known.if-most-least.is, omega (inv.7, known.items-test.is)) },
+         inl (subst (λ n. Sr s2 (mv j n) (Err e0) b4) (sym known.end-input) s1,
+           record { lower = (refl, inl (rw (known.in-Cut-parse_next.is) tt)) }))))
+
+pub combinator-impl-Parser-I-C-E-for-Separated-P-S-O-O2-C-parse_next-returns-then-count-least-2 {𝓁} : combinator-impl-Parser-I-C-E-for-Separated-P-S-O-O2-C-parse_next-returns-then-count-least-2-goal {𝓁}
+combinator-impl-Parser-I-C-E-for-Separated-P-S-O-O2-C-parse_next-returns-then-count-least-2 generics known =
+    let R = generics.P-Parser.runs in
+    let Sr = generics.S-Parser.runs in
+    let bytes = generics.I-Stream.bytes in
+    let inv = known.items.invariant in
+    let j = known.items.input in
+    let p2 = known.items.self-parser in
+    let s2 = known.items.self-separator in
+    let first : R known.fields_of-self.parser (mv known.args.input.old inv.1) (Ok inv.0) inv.2 =
+      subst (λ x. R x.2 (mv known.args.input.old inv.1) (Ok inv.0) inv.2) known.fields_of-self.is inv.3 in
+    let b3 = known.borrow-parse_next-3.new in
+    let b4 = known.borrow-parse_next-4.new in
+    let o2 = known.in-Ok-parse_next.field-0 in
+    let sok : Sr s2 (mv j b3) (Ok o2) b4 =
+      subst (λ x. Sr s2 (mv j b3) x b4) known.in-Ok-parse_next.is known.parse_next-2.ensures.value in
+    let prog : length (bytes b3) ≢ length (bytes j) = λ same.
+      known.if-eof_offset-len.is (known.eof_offset.ensures.value ∙ same ∙ sym known.eof_offset-len.ensures.value) in
+    let b5 = known.borrow-parse_next-5.new in
+    let b6 = known.borrow-parse_next-6.new in
+    let e0 = known.in-Err-parse_next-2.field-0 in
+    let b = known.in-Backtrack-parse_next-2.field-0 in
+    let r1 : R p2 (mv b3 b5) (Err e0) b6 =
+      subst (λ x. R p2 (mv b3 b5) x b6) known.in-Err-parse_next-2.is known.parse_next-3.ensures.value in
+    let r2 : R p2 (mv b3 b5) (Err (Backtrack b)) b6 =
+      subst (λ x. R p2 (mv b3 b5) (Err x) b6) known.in-Backtrack-parse_next-2.is r1 in
+    rw (known.fields_of-self.is, known.end-self)
+      (record { lower = (refl, refl) },
+       inr (inr (inv.0, inv.1, inv.2, first, inv.4, j, p2, s2, inv.5, record { lower = (known.if-most-least.is, omega (inv.7, known.items-test.is)) },
+         inr (inr (b3, o2, sok, record { lower = prog },
+           subst (λ n. R p2 (mv b3 n) (Err (Backtrack b)) b6) (sym known.end-input) r2,
+           record { lower = inr (tt, omega (inv.7, known.if-count-least-in-Backtrack.is)) })))))
+
+pub combinator-impl-Parser-I-C-E-for-Separated-P-S-O-O2-C-parse_next-returns-in-Backtrack-3 {𝓁} : combinator-impl-Parser-I-C-E-for-Separated-P-S-O-O2-C-parse_next-returns-in-Backtrack-3-goal {𝓁}
+combinator-impl-Parser-I-C-E-for-Separated-P-S-O-O2-C-parse_next-returns-in-Backtrack-3 generics known =
+    let R = generics.P-Parser.runs in
+    let Sr = generics.S-Parser.runs in
+    let bytes = generics.I-Stream.bytes in
+    let inv = known.items.invariant in
+    let j = known.items.input in
+    let p2 = known.items.self-parser in
+    let s2 = known.items.self-separator in
+    let first : R known.fields_of-self.parser (mv known.args.input.old inv.1) (Ok inv.0) inv.2 =
+      subst (λ x. R x.2 (mv known.args.input.old inv.1) (Ok inv.0) inv.2) known.fields_of-self.is inv.3 in
+    let b3 = known.borrow-parse_next-3.new in
+    let b4 = known.borrow-parse_next-4.new in
+    let o2 = known.in-Ok-parse_next.field-0 in
+    let sok : Sr s2 (mv j b3) (Ok o2) b4 =
+      subst (λ x. Sr s2 (mv j b3) x b4) known.in-Ok-parse_next.is known.parse_next-2.ensures.value in
+    let prog : length (bytes b3) ≢ length (bytes j) = λ same.
+      known.if-eof_offset-len.is (known.eof_offset.ensures.value ∙ same ∙ sym known.eof_offset-len.ensures.value) in
+    let b5 = known.borrow-parse_next-5.new in
+    let b6 = known.borrow-parse_next-6.new in
+    let bt : IsBacktrack known.parse_next-3.result =
+      rw (known.in-Err-parse_next-2.is, known.in-Backtrack-parse_next-2.is) tt in
+    rw (known.fields_of-self.is, known.end-self)
+      (record { lower = (refl, refl) },
+       inr (inr (inv.0, inv.1, inv.2, first, inv.4, j, p2, s2, inv.5, inv.6,
+         record { lower = (omega (inv.7, known.if-count-least-in-Backtrack.is), omega (inv.7, inv.8, inv.10),
+           known.end-input) },
+         inr (inr (b3, o2, sok, record { lower = prog }, b5, known.parse_next-3.result, known.parse_next-3.ensures.value,
+           record { lower = (bt, omega (inv.7, known.items-test.is)) })))))
+
+pub combinator-impl-Parser-I-C-E-for-Separated-P-S-O-O2-C-parse_next-returns-in-Cut-3 {𝓁} : combinator-impl-Parser-I-C-E-for-Separated-P-S-O-O2-C-parse_next-returns-in-Cut-3-goal {𝓁}
+combinator-impl-Parser-I-C-E-for-Separated-P-S-O-O2-C-parse_next-returns-in-Cut-3 generics known =
+    let R = generics.P-Parser.runs in
+    let Sr = generics.S-Parser.runs in
+    let bytes = generics.I-Stream.bytes in
+    let inv = known.items.invariant in
+    let j = known.items.input in
+    let p2 = known.items.self-parser in
+    let s2 = known.items.self-separator in
+    let first : R known.fields_of-self.parser (mv known.args.input.old inv.1) (Ok inv.0) inv.2 =
+      subst (λ x. R x.2 (mv known.args.input.old inv.1) (Ok inv.0) inv.2) known.fields_of-self.is inv.3 in
+    let b3 = known.borrow-parse_next-3.new in
+    let b4 = known.borrow-parse_next-4.new in
+    let o2 = known.in-Ok-parse_next.field-0 in
+    let sok : Sr s2 (mv j b3) (Ok o2) b4 =
+      subst (λ x. Sr s2 (mv j b3) x b4) known.in-Ok-parse_next.is known.parse_next-2.ensures.value in
+    let prog : length (bytes b3) ≢ length (bytes j) = λ same.
+      known.if-eof_offset-len.is (known.eof_offset.ensures.value ∙ same ∙ sym known.eof_offset-len.ensures.value) in
+    let b5 = known.borrow-parse_next-5.new in
+    let b6 = known.borrow-parse_next-6.new in
+    let e0 = known.in-Err-parse_next-2.field-0 in
+    let r1 : R p2 (mv b3 b5) (Err e0) b6 =
+      subst (λ x. R p2 (mv b3 b5) x b6) known.in-Err-parse_next-2.is known.parse_next-3.ensures.value in
+    rw (known.fields_of-self.is, known.end-self)
+      (record { lower = (refl, refl) },
+       inr (inr (inv.0, inv.1, inv.2, first, inv.4, j, p2, s2, inv.5, record { lower = (known.if-most-least.is, omega (inv.7, known.items-test.is)) },
+         inr (inr (b3, o2, sok, record { lower = prog },
+           subst (λ n. R p2 (mv b3 n) (Err e0) b6) (sym known.end-input) r1,
+           record { lower = inl (rw (known.in-Cut-parse_next-2.is) tt) })))))
+
+pub combinator-impl-Parser-I-C-E-for-Separated-P-S-O-O2-C-parse_next-items-preserved {𝓁} : combinator-impl-Parser-I-C-E-for-Separated-P-S-O-O2-C-parse_next-items-preserved-goal {𝓁}
+combinator-impl-Parser-I-C-E-for-Separated-P-S-O-O2-C-parse_next-items-preserved generics known =
+    let R = generics.P-Parser.runs in
+    let Sr = generics.S-Parser.runs in
+    let bytes = generics.I-Stream.bytes in
+    let inv = known.items.invariant in
+    let j = known.items.input in
+    let p2 = known.items.self-parser in
+    let s2 = known.items.self-separator in
+    let first : R known.fields_of-self.parser (mv known.args.input.old inv.1) (Ok inv.0) inv.2 =
+      subst (λ x. R x.2 (mv known.args.input.old inv.1) (Ok inv.0) inv.2) known.fields_of-self.is inv.3 in
+    let b3 = known.borrow-parse_next-3.new in
+    let b4 = known.borrow-parse_next-4.new in
+    let o2 = known.in-Ok-parse_next.field-0 in
+    let sok : Sr s2 (mv j b3) (Ok o2) b4 =
+      subst (λ x. Sr s2 (mv j b3) x b4) known.in-Ok-parse_next.is known.parse_next-2.ensures.value in
+    let prog : length (bytes b3) ≢ length (bytes j) = λ same.
+      known.if-eof_offset-len.is (known.eof_offset.ensures.value ∙ same ∙ sym known.eof_offset-len.ensures.value) in
+    let b5 = known.borrow-parse_next-5.new in
+    let b6 = known.borrow-parse_next-6.new in
+    let o = known.in-Ok-parse_next-2.field-0 in
+    let rok : R p2 (mv b3 b5) (Ok o) b6 =
+      subst (λ x. R p2 (mv b3 b5) x b6) known.in-Ok-parse_next-2.is known.parse_next-3.ensures.value in
+    (inv.0, inv.1, inv.2, inv.3, inv.4 ++ [ o ],
+     sep-snoc bytes R Sr inv.2 known.fields_of-self.separator inv.1 inv.4 j p2 s2 b3 o2 b4 b5 o b6 inv.5 sok prog rok,
+     known.accumulate-in-Ok.ensures.value (inv.0 ∷ inv.4) inv.6,
+     omega (length-snoc inv.4 o, inv.7, known.count.is),
+     omega (known.count.is, known.items-test.is, inv.10),
+     inv.9, inv.10, inv.11)
+
+pub combinator-impl-Parser-I-C-E-for-Separated-P-S-O-O2-C-parse_next-returns {𝓁} : combinator-impl-Parser-I-C-E-for-Separated-P-S-O-O2-C-parse_next-returns-goal {𝓁}
+combinator-impl-Parser-I-C-E-for-Separated-P-S-O-O2-C-parse_next-returns generics known =
+    let R = generics.P-Parser.runs in
+    let Sr = generics.S-Parser.runs in
+    let bytes = generics.I-Stream.bytes in
+    let inv = known.items.invariant in
+    let j = known.items.input in
+    let p2 = known.items.self-parser in
+    let s2 = known.items.self-separator in
+    let first : R known.fields_of-self.parser (mv known.args.input.old inv.1) (Ok inv.0) inv.2 =
+      subst (λ x. R x.2 (mv known.args.input.old inv.1) (Ok inv.0) inv.2) known.fields_of-self.is inv.3 in
+    rw (known.fields_of-self.is, known.end-self)
+      (record { lower = (refl, refl) },
+       inr (inr (inv.0, inv.1, inv.2, first, inv.4, j, p2, s2, inv.5, inv.6,
+         record { lower = (omega (inv.7, inv.8, inv.10, inv.11, known.items-test.is), omega (inv.7, inv.8, inv.10),
+           known.end-input) },
+         inl (record { lower = (omega (inv.7, inv.8, inv.10, known.items-test.is), refl, refl) }))))

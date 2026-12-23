@@ -1,0 +1,607 @@
+// Copyright 2026 The winnow-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Combinators: parsers made of parsers.
+
+use core::marker::{Model, PhantomData};
+
+use crate::error::{ErrMode, ParserError};
+use crate::parser::Parser;
+use crate::stream::{Accumulate, Range, Stream};
+
+/// A pair of parsers is a parser: one after the other, giving both outputs.
+impl<I, O1: Drop, O2, E, P1: Parser<I, O1, E>, P2: Parser<I, O2, E>> Parser<I, (O1, O2), E> for (P1, P2) {
+    ghost runs = { specs.Seq2 P1-Parser.runs P2-Parser.runs };
+
+    fn parse_next(&mut self, input: &mut I) -> Result<(O1, O2), ErrMode<E>> {
+        let o1 = match self.0.parse_next(input) {
+            Ok(o) => o,
+            Err(e) => return Err(e),
+        };
+        match self.1.parse_next(input) {
+            Ok(o2) => Ok((o1, o2)),
+            Err(e) => Err(e),
+        }
+    }
+}
+
+/// Three parsers are a parser: one after the other, giving the three outputs.
+impl<I, O1: Drop, O2: Drop, O3, E, P1: Parser<I, O1, E>, P2: Parser<I, O2, E>, P3: Parser<I, O3, E>>
+    Parser<I, (O1, O2, O3), E> for (P1, P2, P3)
+{
+    ghost runs = { specs.Seq3 P1-Parser.runs P2-Parser.runs P3-Parser.runs };
+
+    fn parse_next(&mut self, input: &mut I) -> Result<(O1, O2, O3), ErrMode<E>> {
+        let o1 = match self.0.parse_next(input) {
+            Ok(o) => o,
+            Err(e) => return Err(e),
+        };
+        let o2 = match self.1.parse_next(input) {
+            Ok(o) => o,
+            Err(e) => return Err(e),
+        };
+        match self.2.parse_next(input) {
+            Ok(o3) => Ok((o1, o2, o3)),
+            Err(e) => Err(e),
+        }
+    }
+}
+
+/// What `alt` makes.
+#[derive(Drop)]
+pub struct Alt<A> {
+    alternatives: A,
+}
+
+impl<A> Model for Alt<A> {
+    ghost Value = { A };
+    ghost Alt = { λ alternatives. alternatives };
+}
+
+/// The first of the alternatives that doesn't backtrack, each tried from the same input.
+pub fn alt<A: Drop>(alternatives: A) -> Alt<A>
+    ensures { result ≡ alternatives }
+{
+    Alt { alternatives }
+}
+
+impl<I: Copy, O, E: ParserError<I>, P1: Parser<I, O, E>, P2: Parser<I, O, E>> Parser<I, O, E> for Alt<(P1, P2)> {
+    ghost runs = { specs.Alt2 P1-Parser.runs P2-Parser.runs };
+
+    fn parse_next(&mut self, input: &mut I) -> Result<O, ErrMode<E>> {
+        let start = *input;
+        match self.alternatives.0.parse_next(input) {
+            Err(ErrMode::Backtrack(e1)) => {
+                *input = start;
+                match self.alternatives.1.parse_next(input) {
+                    Err(ErrMode::Backtrack(e2)) => Err(ErrMode::Backtrack(e1.or(e2))),
+                    res => {
+                        drop(e1);
+                        res
+                    }
+                }
+            }
+            res => res,
+        }
+    }
+}
+
+impl<I: Copy, O, E: ParserError<I>, P1: Parser<I, O, E>, P2: Parser<I, O, E>, P3: Parser<I, O, E>> Parser<I, O, E>
+    for Alt<(P1, P2, P3)>
+{
+    ghost runs = { specs.Alt3 P1-Parser.runs P2-Parser.runs P3-Parser.runs };
+
+    fn parse_next(&mut self, input: &mut I) -> Result<O, ErrMode<E>> {
+        let start = *input;
+        match self.alternatives.0.parse_next(input) {
+            Err(ErrMode::Backtrack(e1)) => {
+                *input = start;
+                match self.alternatives.1.parse_next(input) {
+                    Err(ErrMode::Backtrack(e2)) => {
+                        *input = start;
+                        match self.alternatives.2.parse_next(input) {
+                            Err(ErrMode::Backtrack(e3)) => Err(ErrMode::Backtrack(e1.or(e2).or(e3))),
+                            res => {
+                                drop(e1);
+                                drop(e2);
+                                res
+                            }
+                        }
+                    }
+                    res => {
+                        drop(e1);
+                        res
+                    }
+                }
+            }
+            res => res,
+        }
+    }
+}
+
+/// What `opt` makes.
+#[derive(Drop)]
+pub struct Opt<P> {
+    parser: P,
+}
+
+impl<P> Model for Opt<P> {
+    ghost Value = { P };
+    ghost Opt = { λ parser. parser };
+}
+
+/// `Some` output of the parser, or `None` if it backtracks, which leaves the input alone.
+pub fn opt<P: Drop>(parser: P) -> Opt<P>
+    ensures { result ≡ parser }
+{
+    Opt { parser }
+}
+
+impl<I: Copy, O, E: Drop, P: Parser<I, O, E>> Parser<I, Option<O>, E> for Opt<P> {
+    ghost runs = { specs.Opt P-Parser.runs };
+
+    fn parse_next(&mut self, input: &mut I) -> Result<Option<O>, ErrMode<E>> {
+        let start = *input;
+        match self.parser.parse_next(input) {
+            Ok(o) => Ok(Some(o)),
+            Err(ErrMode::Backtrack(e)) => {
+                drop(e);
+                *input = start;
+                Ok(None)
+            }
+            Err(e) => Err(e),
+        }
+    }
+}
+
+/// What `peek` makes.
+#[derive(Drop)]
+pub struct Peek<P> {
+    parser: P,
+}
+
+impl<P> Model for Peek<P> {
+    ghost Value = { P };
+    ghost Peek = { λ parser. parser };
+}
+
+/// What the parser gives, with the input left alone.
+pub fn peek<P: Drop>(parser: P) -> Peek<P>
+    ensures { result ≡ parser }
+{
+    Peek { parser }
+}
+
+impl<I: Copy, O, E, P: Parser<I, O, E>> Parser<I, O, E> for Peek<P> {
+    ghost runs = { specs.Peek P-Parser.runs };
+
+    fn parse_next(&mut self, input: &mut I) -> Result<O, ErrMode<E>> {
+        let start = *input;
+        let res = self.parser.parse_next(input);
+        *input = start;
+        res
+    }
+}
+
+/// What `not` makes.
+#[derive(Drop)]
+pub struct Not<P, O> {
+    parser: P,
+    marker: PhantomData<O>,
+}
+
+impl<P, O> Model for Not<P, O> {
+    ghost Value = { P };
+    ghost Not = { λ parser _. parser };
+}
+
+/// `()` if the parser backtracks, and a `Backtrack` if it succeeds. The input is left alone.
+pub fn not<P: Drop, O>(parser: P) -> Not<P, O>
+    ensures { result ≡ parser }
+{
+    Not { parser, marker: PhantomData }
+}
+
+impl<I: Copy, O: Drop, E: ParserError<I>, P: Parser<I, O, E>> Parser<I, (), E> for Not<P, O> {
+    ghost runs = { specs.Not P-Parser.runs };
+
+    fn parse_next(&mut self, input: &mut I) -> Result<(), ErrMode<E>> {
+        let start = *input;
+        let res = self.parser.parse_next(input);
+        *input = start;
+        match res {
+            Ok(o) => {
+                drop(o);
+                Err(ErrMode::Backtrack(E::from_input(input)))
+            }
+            Err(ErrMode::Backtrack(e)) => {
+                drop(e);
+                Ok(())
+            }
+            Err(e) => Err(e),
+        }
+    }
+}
+
+/// What `cut_err` makes.
+#[derive(Drop)]
+pub struct CutErr<P> {
+    parser: P,
+}
+
+impl<P> Model for CutErr<P> {
+    ghost Value = { P };
+    ghost CutErr = { λ parser. parser };
+}
+
+/// The parser, with a `Backtrack` made a `Cut`, so that `alt` and `repeat` stop at it.
+pub fn cut_err<P: Drop>(parser: P) -> CutErr<P>
+    ensures { result ≡ parser }
+{
+    CutErr { parser }
+}
+
+impl<I, O, E: Drop, P: Parser<I, O, E>> Parser<I, O, E> for CutErr<P> {
+    ghost runs = { specs.CutErr P-Parser.runs };
+
+    fn parse_next(&mut self, input: &mut I) -> Result<O, ErrMode<E>> {
+        match self.parser.parse_next(input) {
+            Ok(o) => Ok(o),
+            Err(e) => Err(e.cut()),
+        }
+    }
+}
+
+/// The empty slice at the end of the input, or a `Backtrack` before the end.
+pub fn eof<I: Stream, E: ParserError<I>>(input: &mut I) -> Result<I::Slice, ErrMode<E>>
+    ensures { specs.Eof I-Stream.slice_bytes (I-Stream.bytes input.old) result (I-Stream.bytes input.new) }
+{
+    if input.eof_offset() == 0 {
+        Ok(input.finish())
+    } else {
+        Err(ErrMode::Backtrack(E::from_input(input)))
+    }
+}
+
+/// Always a `Backtrack`, which reads nothing.
+pub fn fail<I, O, E: ParserError<I>>(input: &mut I) -> Result<O, ErrMode<E>>
+    ensures { (input.new ≡ input.old) × specs.IsBacktrack result }
+{
+    Err(ErrMode::Backtrack(E::from_input(input)))
+}
+
+/// What `preceded` makes.
+#[derive(Drop)]
+pub struct Preceded<P1, P2, O1> {
+    first: P1,
+    second: P2,
+    marker: PhantomData<O1>,
+}
+
+impl<P1, P2, O1> Model for Preceded<P1, P2, O1> {
+    ghost Value = { P1 × P2 };
+    ghost Preceded = { λ first second _. (first, second) };
+}
+
+/// The first parser, then the second, whose output it gives.
+pub fn preceded<P1: Drop, P2: Drop, O1>(first: P1, second: P2) -> Preceded<P1, P2, O1>
+    ensures { result ≡ (first, second) }
+{
+    Preceded { first, second, marker: PhantomData }
+}
+
+impl<I, O1: Drop, O2, E, P1: Parser<I, O1, E>, P2: Parser<I, O2, E>> Parser<I, O2, E> for Preceded<P1, P2, O1> {
+    ghost runs = { specs.Preceded P1-Parser.runs P2-Parser.runs };
+
+    fn parse_next(&mut self, input: &mut I) -> Result<O2, ErrMode<E>> {
+        match self.first.parse_next(input) {
+            Ok(o1) => drop(o1),
+            Err(e) => return Err(e),
+        }
+        self.second.parse_next(input)
+    }
+}
+
+/// What `terminated` makes.
+#[derive(Drop)]
+pub struct Terminated<P1, P2, O2> {
+    first: P1,
+    second: P2,
+    marker: PhantomData<O2>,
+}
+
+impl<P1, P2, O2> Model for Terminated<P1, P2, O2> {
+    ghost Value = { P1 × P2 };
+    ghost Terminated = { λ first second _. (first, second) };
+}
+
+/// The first parser, whose output it gives, then the second.
+pub fn terminated<P1: Drop, P2: Drop, O2>(first: P1, second: P2) -> Terminated<P1, P2, O2>
+    ensures { result ≡ (first, second) }
+{
+    Terminated { first, second, marker: PhantomData }
+}
+
+impl<I, O1: Drop, O2: Drop, E, P1: Parser<I, O1, E>, P2: Parser<I, O2, E>> Parser<I, O1, E> for Terminated<P1, P2, O2> {
+    ghost runs = { specs.Terminated P1-Parser.runs P2-Parser.runs };
+
+    fn parse_next(&mut self, input: &mut I) -> Result<O1, ErrMode<E>> {
+        let o1 = match self.first.parse_next(input) {
+            Ok(o) => o,
+            Err(e) => return Err(e),
+        };
+        match self.second.parse_next(input) {
+            Ok(o2) => {
+                drop(o2);
+                Ok(o1)
+            }
+            Err(e) => Err(e),
+        }
+    }
+}
+
+/// What `delimited` makes.
+#[derive(Drop)]
+pub struct Delimited<P1, P2, P3, O1, O3> {
+    first: P1,
+    second: P2,
+    third: P3,
+    marker: PhantomData<(O1, O3)>,
+}
+
+impl<P1, P2, P3, O1, O3> Model for Delimited<P1, P2, P3, O1, O3> {
+    ghost Value = { P1 × P2 × P3 };
+    ghost Delimited = { λ first second third _. (first, second, third) };
+}
+
+/// Three parsers, one after the other, giving the output of the middle one.
+pub fn delimited<P1: Drop, P2: Drop, P3: Drop, O1, O3>(first: P1, second: P2, third: P3)
+    -> Delimited<P1, P2, P3, O1, O3>
+    ensures { result ≡ (first, second, third) }
+{
+    Delimited { first, second, third, marker: PhantomData }
+}
+
+impl<I, O1: Drop, O2: Drop, O3: Drop, E, P1: Parser<I, O1, E>, P2: Parser<I, O2, E>, P3: Parser<I, O3, E>>
+    Parser<I, O2, E> for Delimited<P1, P2, P3, O1, O3>
+{
+    ghost runs = { specs.Delimited P1-Parser.runs P2-Parser.runs P3-Parser.runs };
+
+    fn parse_next(&mut self, input: &mut I) -> Result<O2, ErrMode<E>> {
+        match self.first.parse_next(input) {
+            Ok(o1) => drop(o1),
+            Err(e) => return Err(e),
+        }
+        let o2 = match self.second.parse_next(input) {
+            Ok(o) => o,
+            Err(e) => return Err(e),
+        };
+        match self.third.parse_next(input) {
+            Ok(o3) => {
+                drop(o3);
+                Ok(o2)
+            }
+            Err(e) => Err(e),
+        }
+    }
+}
+
+/// What `separated_pair` makes.
+#[derive(Drop)]
+pub struct SeparatedPair<P1, P2, P3, O2> {
+    first: P1,
+    separator: P2,
+    second: P3,
+    marker: PhantomData<O2>,
+}
+
+impl<P1, P2, P3, O2> Model for SeparatedPair<P1, P2, P3, O2> {
+    ghost Value = { P1 × P2 × P3 };
+    ghost SeparatedPair = { λ first separator second _. (first, separator, second) };
+}
+
+/// The first parser, the separator and the second, giving the outputs of the first and the second.
+pub fn separated_pair<P1: Drop, P2: Drop, P3: Drop, O2>(first: P1, separator: P2, second: P3)
+    -> SeparatedPair<P1, P2, P3, O2>
+    ensures { result ≡ (first, separator, second) }
+{
+    SeparatedPair { first, separator, second, marker: PhantomData }
+}
+
+impl<I, O1: Drop, O2: Drop, O3, E, P1: Parser<I, O1, E>, P2: Parser<I, O2, E>, P3: Parser<I, O3, E>>
+    Parser<I, (O1, O3), E> for SeparatedPair<P1, P2, P3, O2>
+{
+    ghost runs = { specs.SeparatedPair P1-Parser.runs P2-Parser.runs P3-Parser.runs };
+
+    fn parse_next(&mut self, input: &mut I) -> Result<(O1, O3), ErrMode<E>> {
+        let o1 = match self.first.parse_next(input) {
+            Ok(o) => o,
+            Err(e) => return Err(e),
+        };
+        match self.separator.parse_next(input) {
+            Ok(o2) => drop(o2),
+            Err(e) => return Err(e),
+        }
+        match self.second.parse_next(input) {
+            Ok(o3) => Ok((o1, o3)),
+            Err(e) => Err(e),
+        }
+    }
+}
+
+/// What `repeat` makes.
+#[derive(Drop)]
+pub struct Repeat<P, O, C> {
+    least: usize,
+    most: usize,
+    parser: P,
+    marker: PhantomData<(O, C)>,
+}
+
+impl<P, O, C> Model for Repeat<P, O, C> {
+    ghost Value = { ℕ × ℕ × P };
+    ghost Repeat = { λ least most parser _. (least, most, parser) };
+}
+
+/// The parser, run at least `occurrences.start` and at most `occurrences.end` times, with its outputs collected. Each
+/// run must take some input, or the result is a `Cut`.
+pub fn repeat<R: Into<Range>, P: Drop, O, C>(occurrences: R, parser: P) -> Repeat<P, O, C>
+    ensures { (range : _) × R-Into.into_gives occurrences range × (result ≡ (range.start, range.end, parser)) }
+{
+    let range = occurrences.into();
+    Repeat { least: range.start, most: range.end, parser, marker: PhantomData }
+}
+
+impl<I: Stream, O: Drop, C: Accumulate<O> + Drop, E: ParserError<I>, P: Parser<I, O, E>> Parser<I, C, E>
+    for Repeat<P, O, C>
+{
+    ghost runs = { specs.Repeats I-Stream.bytes P-Parser.runs C-Accumulate.holds };
+
+    fn parse_next(&mut self, input: &mut I) -> Result<C, ErrMode<E>> {
+        if self.most < self.least {
+            return Err(ErrMode::Cut(E::from_input(input)));
+        }
+        let least = self.least;
+        let most = self.most;
+        let mut acc = C::initial();
+        let mut count = 0;
+        'rounds: while count < most {
+            let start = *input;
+            let len = input.eof_offset();
+            match self.parser.parse_next(input) {
+                Ok(o) => {
+                    if input.eof_offset() == len {
+                        drop(o);
+                        drop(acc);
+                        return Err(ErrMode::Cut(E::from_input(input)));
+                    }
+                    acc.accumulate(o);
+                    count += 1;
+                }
+                Err(ErrMode::Backtrack(e)) => {
+                    if count < least {
+                        drop(acc);
+                        return Err(ErrMode::Backtrack(e));
+                    }
+                    drop(e);
+                    *input = start;
+                    return Ok(acc);
+                }
+                Err(e) => {
+                    drop(acc);
+                    return Err(e);
+                }
+            }
+        }
+        Ok(acc)
+    }
+}
+
+/// What `separated` makes.
+#[derive(Drop)]
+pub struct Separated<P, S, O, O2, C> {
+    least: usize,
+    most: usize,
+    parser: P,
+    separator: S,
+    marker: PhantomData<(O, O2, C)>,
+}
+
+impl<P, S, O, O2, C> Model for Separated<P, S, O, O2, C> {
+    ghost Value = { ℕ × ℕ × P × S };
+    ghost Separated = { λ least most parser separator _. (least, most, parser, separator) };
+}
+
+/// The parser, run at least `occurrences.start` and at most `occurrences.end` times with the separator between, with
+/// the outputs of the parser collected. Each separator must take some input, or the result is a `Cut`.
+pub fn separated<R: Into<Range>, P: Drop, S: Drop, O, O2, C>(occurrences: R, parser: P, separator: S)
+    -> Separated<P, S, O, O2, C>
+    ensures {
+        (range : _) × R-Into.into_gives occurrences range × (result ≡ (range.start, range.end, parser, separator))
+    }
+{
+    let range = occurrences.into();
+    Separated { least: range.start, most: range.end, parser, separator, marker: PhantomData }
+}
+
+impl<I: Stream, O: Drop, O2: Drop, C: Accumulate<O> + Drop, E: ParserError<I>, P: Parser<I, O, E>, S: Parser<I, O2, E>>
+    Parser<I, C, E> for Separated<P, S, O, O2, C>
+{
+    ghost runs = { specs.Separates I-Stream.bytes P-Parser.runs S-Parser.runs C-Accumulate.holds };
+
+    fn parse_next(&mut self, input: &mut I) -> Result<C, ErrMode<E>> {
+        if self.most < self.least {
+            return Err(ErrMode::Cut(E::from_input(input)));
+        }
+        let least = self.least;
+        let most = self.most;
+        let mut acc = C::initial();
+        if most == 0 {
+            return Ok(acc);
+        }
+        let begin = *input;
+        match self.parser.parse_next(input) {
+            Ok(o) => acc.accumulate(o),
+            Err(ErrMode::Backtrack(e)) => {
+                if least == 0 {
+                    drop(e);
+                    *input = begin;
+                    return Ok(acc);
+                }
+                drop(acc);
+                return Err(ErrMode::Backtrack(e));
+            }
+            Err(e) => {
+                drop(acc);
+                return Err(e);
+            }
+        }
+        let mut count = 1;
+        'items: while count < most {
+            let start = *input;
+            let len = input.eof_offset();
+            match self.separator.parse_next(input) {
+                Ok(o2) => {
+                    drop(o2);
+                    if input.eof_offset() == len {
+                        drop(acc);
+                        return Err(ErrMode::Cut(E::from_input(input)));
+                    }
+                }
+                Err(ErrMode::Backtrack(e)) => {
+                    if count < least {
+                        drop(acc);
+                        return Err(ErrMode::Backtrack(e));
+                    }
+                    drop(e);
+                    *input = start;
+                    return Ok(acc);
+                }
+                Err(e) => {
+                    drop(acc);
+                    return Err(e);
+                }
+            }
+            match self.parser.parse_next(input) {
+                Ok(o) => {
+                    acc.accumulate(o);
+                    count += 1;
+                }
+                Err(ErrMode::Backtrack(e)) => {
+                    if count < least {
+                        drop(acc);
+                        return Err(ErrMode::Backtrack(e));
+                    }
+                    drop(e);
+                    *input = start;
+                    return Ok(acc);
+                }
+                Err(e) => {
+                    drop(acc);
+                    return Err(e);
+                }
+            }
+        }
+        Ok(acc)
+    }
+}

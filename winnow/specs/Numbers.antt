@@ -1,0 +1,128 @@
+-- Copyright 2026 The winnow-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What the number parsers read, on the bytes of the input.
+
+from Rattle.winnow.types use error-ErrMode, Backtrack, Cut
+from Rattle.winnow.specs.Meaning use IsBacktrack
+from Rattle.winnow.specs.Ascii use is_dec, is_hex
+from std.Bool use Bool, false, true, cond, not, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+from std.Logic use Lift, ◌⊎◌
+from Prim.Native.Nat use ℕ, suc, zero, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
+from native.Bool use leb, eqb
+from native.List use drop, length, take
+from RattleGenerated.Prelude use Result, Ok, Err
+from RattleIntegers.Integer use neg_ℤ, pos, ℤ
+
+-- What `push` gives: the new value, unless it is more than `largest`.
+abbrev pub Pushed : {X : Type 0} → (X → ℕ) → ℕ → Option X → ℕ → Type 0
+Pushed value largest (some x) n = (value x ≡ n) × (n ≤ largest)
+Pushed value largest none n = largest < n
+
+-- The bytes at the front for which `test` holds.
+abbrev pub run_of : (ℕ → Bool) → List ℕ → List ℕ
+run_of test [] = []
+run_of test (b ∷ bs) = cond (test b) (b ∷ run_of test bs) []
+
+-- The value of digits in a base, after `acc`.
+abbrev pub digits_from : (ℕ → ℕ) → ℕ → ℕ → List ℕ → ℕ
+digits_from digit base acc [] = acc
+digits_from digit base acc (d ∷ ds) = digits_from digit base (acc * base + digit d) ds
+
+-- Which bytes are digits, what each is worth, and the base: hex if `hex`, decimal if not.
+abbrev pub digit_test : Bool → ℕ → Bool
+digit_test hex b = cond hex (is_hex b) (is_dec b)
+
+abbrev pub digit_of : Bool → ℕ → ℕ
+digit_of hex b = cond (hex && not (leb b 57)) (cond (leb b 70) (b - 55) (b - 87)) (b - 48)
+
+abbrev pub base_of : Bool → ℕ
+base_of hex = cond hex 16 10
+
+abbrev pub dec_value : List ℕ → ℕ
+dec_value ds = digits_from (digit_of false) 10 0 ds
+
+abbrev pub hex_value : List ℕ → ℕ
+hex_value ds = digits_from (digit_of true) 16 0 ds
+
+-- The digits that `dec_uint` reads: `0` alone, or a digit from 1 to 9 and the digits after it.
+abbrev pub uint_run : List ℕ → List ℕ
+uint_run [] = []
+uint_run (b ∷ bs) = cond (eqb b 48) [ 48 ] (run_of (digit_test false) (b ∷ bs))
+
+-- What `dec_uint` gives.
+abbrev pub DecUint : {X E : Type 0} → (List ℕ → ℕ → Type 0) → (X → ℕ) → ℕ → List ℕ → Result X (error-ErrMode E)
+    → List ℕ → Type 0
+DecUint Cuts value largest bs (Ok x) after =
+    (0 < length (uint_run bs)) × (dec_value (uint_run bs) ≤ largest) × (value x ≡ dec_value (uint_run bs))
+    × Cuts bs (length (uint_run bs)) × (after ≡ drop (length (uint_run bs)) bs)
+DecUint {X = X} Cuts value largest bs (Err e) after =
+    IsBacktrack {O = X} (Err e) × (after ≡ bs)
+    × ((length (uint_run bs) ≡ 0) ⊎ ((largest < dec_value (uint_run bs)) ⊎ ¬ Cuts bs (length (uint_run bs))))
+
+-- What `hex_uint` gives.
+abbrev pub HexUint : {X E : Type 0} → (List ℕ → ℕ → Type 0) → (X → ℕ) → ℕ → List ℕ → Result X (error-ErrMode E)
+    → List ℕ → Type 0
+HexUint Cuts value nibbles bs (Ok x) after =
+    (0 < length (run_of (digit_test true) bs)) × (length (run_of (digit_test true) bs) ≤ nibbles) × (value x ≡ hex_value (run_of (digit_test true) bs))
+    × Cuts bs (length (run_of (digit_test true) bs)) × (after ≡ drop (length (run_of (digit_test true) bs)) bs)
+HexUint {X = X} Cuts value nibbles bs (Err e) after =
+    IsBacktrack {O = X} (Err e) × (after ≡ bs)
+    × ((length (run_of (digit_test true) bs) ≡ 0) ⊎ ((nibbles < length (run_of (digit_test true) bs)) ⊎ ¬ Cuts bs (length (run_of (digit_test true) bs))))
+
+-- The number of size `mag`, below zero if `negative`.
+abbrev pub signed : Bool → ℕ → ℤ
+signed true mag = neg_ℤ (pos mag)
+signed false mag = pos mag
+
+-- Whether it fits.
+abbrev pub Fits : Bool → ℕ → ℕ → ℕ → Type 0
+Fits true mag most least = mag ≤ least
+Fits false mag most least = mag ≤ most
+
+-- What `from_magnitude` gives.
+abbrev pub FromMagnitude : {X : Type 0} → (X → ℤ) → ℕ → ℕ → Bool → ℕ → Option X → Type 0
+FromMagnitude value most least negative mag (some x) = Fits negative mag most least × (value x ≡ signed negative mag)
+FromMagnitude value most least negative mag none = ¬ Fits negative mag most least
+
+-- The bytes after a sign, and whether the sign is `-`.
+abbrev pub unsigned_part : List ℕ → List ℕ
+unsigned_part [] = []
+unsigned_part (b ∷ bs) = cond (eqb b 43 || eqb b 45) bs (b ∷ bs)
+
+abbrev pub sign_len : List ℕ → ℕ
+sign_len [] = 0
+sign_len (b ∷ bs) = cond (eqb b 43 || eqb b 45) 1 0
+
+abbrev pub is_minus : List ℕ → Bool
+is_minus [] = false
+is_minus (b ∷ bs) = eqb b 45
+
+-- Whether the bytes start with a digit from 1 to 9.
+abbrev pub leads : List ℕ → Bool
+leads [] = false
+leads (b ∷ bs) = leb 49 b && leb b 57
+
+-- The size that `dec_int` reads, the number of bytes, and the sign of the number.
+abbrev pub int_digits : List ℕ → List ℕ
+int_digits bs = cond (leads (unsigned_part bs)) (run_of (digit_test false) (unsigned_part bs)) (uint_run bs)
+
+abbrev pub int_len : List ℕ → ℕ
+int_len bs = cond (leads (unsigned_part bs)) (sign_len bs + length (int_digits bs)) (length (uint_run bs))
+
+abbrev pub int_minus : List ℕ → Bool
+int_minus bs = is_minus bs && leads (unsigned_part bs)
+
+-- What `dec_int` gives.
+abbrev pub DecInt : {X E : Type 0} → (List ℕ → ℕ → Type 0) → (X → ℤ) → ℕ → ℕ → List ℕ → Result X (error-ErrMode E)
+    → List ℕ → Type 0
+DecInt Cuts value most least bs (Ok x) after =
+    (0 < length (int_digits bs)) × Fits (int_minus bs) (dec_value (int_digits bs)) most least
+    × (value x ≡ signed (int_minus bs) (dec_value (int_digits bs)))
+    × Cuts bs (int_len bs) × (after ≡ drop (int_len bs) bs)
+DecInt {X = X} Cuts value most least bs (Err e) after =
+    IsBacktrack {O = X} (Err e) × (after ≡ bs)
+    × ((length (int_digits bs) ≡ 0) ⊎ (¬ Fits (int_minus bs) (dec_value (int_digits bs)) most least ⊎ ¬ Cuts bs (int_len bs)))

@@ -1,0 +1,45 @@
+// Copyright 2026 The winnow-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! A parser of `key=value` pairs, proved to accept exactly the texts of its grammar, and to give back the pairs that
+//! such a text was printed from.
+
+#![targets("x86_64-linux")]
+
+use winnow::combinator::{separated, separated_pair};
+use winnow::token::take_while;
+use winnow::{ContextError, ParseError, Parser};
+
+/// Pairs such as `width=80,height=24`: keys of one or more ASCII letters and values of one or more digits, joined by
+/// `=`, and the pairs by `,`. The contract says that it gives the pairs exactly when the text is theirs.
+#[total]
+pub fn pairs(text: &[u8]) -> Result<Vec<(&[u8], &[u8])>, ParseError<ContextError>>
+    ensures { specs.Accepts (λ s. s.now) text.now result }
+{
+    let key = take_while(1.., (b'a'..=b'z', b'A'..=b'Z'));
+    let value = take_while(1.., b'0'..=b'9');
+    let pair = separated_pair(key, b'=', value);
+    let mut list = separated(1.., pair, b',');
+    // The proof uses that the length fits a `usize`, which this call says.
+    let size = text.len();
+    list.parse(text)
+}
+
+#[unconfined]
+fn main() {
+    let text: &[u8] = b"width=80,height=24";
+    match pairs(text) {
+        Ok(found) => {
+            for (key, value) in found.iter() {
+                println!("{} = {}", core::str::from_utf8(key).unwrap(), core::str::from_utf8(value).unwrap());
+            }
+        }
+        Err(_) => println!("refused"),
+    }
+    for wrong in [b"width=80,".as_slice(), b"=80".as_slice(), b"width=8a".as_slice(), b"".as_slice()] {
+        match pairs(wrong) {
+            Ok(_) => println!("accepted?"),
+            Err(error) => println!("{:?}: refused at byte {}", core::str::from_utf8(wrong).unwrap(), error.offset()),
+        }
+    }
+}

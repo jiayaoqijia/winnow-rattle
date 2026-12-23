@@ -1,0 +1,103 @@
+-- Copyright 2026 The winnow-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Rattle.winnow.crate.given use stream-specs_starts_with-given
+from native.List use length, take
+from Prim.Native.Nat use ◌-◌, ◌≤◌
+from std.Path use ◌≡◌
+from Rattle.winnow.crate.given use token-impl-Parser-I-I-Slice-E-for-TakeWhile-S-parse_next-given
+from Rattle.winnow.crate.given use token-impl-Parser-I-I-Slice-E-for-TakeUntil-L-parse_next-given
+from Rattle.winnow.crate.given use combinator-impl-Parser-I-C-E-for-Repeat-P-O-C-parse_next-given
+from Rattle.winnow.crate.given use combinator-impl-Parser-I-C-E-for-Separated-P-S-O-O2-C-parse_next-given
+from Rattle.winnow.specs use Misses, Reads, AllSay, Rounds, SepRounds, mv
+from RattleGenerated.Prelude use Ok
+from Prim.Native.Nat use suc
+from std.List use List, ◌∷◌, ◌++◌
+from Rattle.winnow.crate.given use ascii-run_len-given, ascii-fold_digits-given
+from Rattle.winnow.specs use run_of, digit_test, digit_of, base_of, digits_from
+from native.List use drop
+
+abbrev pub stream-specs_starts_with {𝓁} : stream-specs_starts_with-given {𝓁, _}
+stream-specs_starts_with = record {
+  loop-i = λ now.
+      (now.i ≤ length now.literal.now) × (length now.literal.now ≤ length now.bytes.now)
+      × (take now.i now.bytes.now ≡ take now.i now.literal.now);
+  loop-i-measure = λ now. length now.literal - now.i;
+}
+
+abbrev pub token-impl-Parser-I-I-Slice-E-for-TakeWhile-S-parse_next {𝓁} : (generics : _) →
+    token-impl-Parser-I-I-Slice-E-for-TakeWhile-S-parse_next-given {𝓁, _} generics
+token-impl-Parser-I-I-Slice-E-for-TakeWhile-S-parse_next generics = record {
+  scan = λ now.
+      (ts : List generics.I-Token.Value)
+      × Reads generics.I-Stream.Front (generics.I-Stream.bytes now.start) ts (generics.I-Stream.bytes now.input.old)
+      × AllSay generics.S-ContainsToken.says now.fields_of-self.set now.fields_of-self.want ts
+      × (length ts ≡ now.count) × (now.count ≤ now.fields_of-self.most) × (now.start ≡ now.args.input.old);
+  scan-measure = λ now. now.fields_of-self.most - now.count;
+}
+
+abbrev pub token-impl-Parser-I-I-Slice-E-for-TakeUntil-L-parse_next {𝓁} : (generics : _) →
+    token-impl-Parser-I-I-Slice-E-for-TakeUntil-L-parse_next-given {𝓁, _} generics
+token-impl-Parser-I-I-Slice-E-for-TakeUntil-L-parse_next generics = record {
+  walk = λ now.
+      (ts : List generics.I-Token.Value)
+      × Misses generics.I-Stream.Front now.bytes.now (generics.I-Stream.bytes now.start) ts
+          (generics.I-Stream.bytes now.input.old)
+      × (length ts ≡ now.count) × (now.count ≤ now.most) × (now.most ≡ now.fields_of-self.most) × (now.start ≡ now.args.input.old)
+      × (now.bytes.now ≡ generics.L-LiteralBytes.lit_bytes now.fields_of-self.literal);
+  walk-measure = λ now. now.most - now.count;
+}
+
+abbrev pub combinator-impl-Parser-I-C-E-for-Repeat-P-O-C-parse_next {𝓁} : (generics : _) →
+    combinator-impl-Parser-I-C-E-for-Repeat-P-O-C-parse_next-given {𝓁, _} generics
+combinator-impl-Parser-I-C-E-for-Repeat-P-O-C-parse_next generics = record {
+  rounds = λ now.
+      (os : List generics.O.Value)
+      × Rounds generics.I-Stream.bytes generics.P-Parser.runs now.fields_of-self-initial.parser now.args.input.old os
+          now.input.old now.fields_of-self.parser
+      × generics.C-Accumulate.holds now.acc os
+      × (length os ≡ now.count) × (now.count ≤ now.most)
+      × (now.least ≡ now.fields_of-self-initial.least) × (now.most ≡ now.fields_of-self-initial.most)
+      × (now.fields_of-self-initial.least ≤ now.fields_of-self-initial.most);
+  rounds-measure = λ now. now.most - now.count;
+}
+
+abbrev pub combinator-impl-Parser-I-C-E-for-Separated-P-S-O-O2-C-parse_next {𝓁} : (generics : _) →
+    combinator-impl-Parser-I-C-E-for-Separated-P-S-O-O2-C-parse_next-given {𝓁, _} generics
+combinator-impl-Parser-I-C-E-for-Separated-P-S-O-O2-C-parse_next generics = record {
+  items = λ now.
+      (o : generics.O.Value) × (m : generics.I.Value) × (p1 : generics.P.Value)
+      × generics.P-Parser.runs now.args.self.old.2 (mv now.args.input.old m) (Ok o) p1
+      × (os : List generics.O.Value)
+      × SepRounds generics.I-Stream.bytes generics.P-Parser.runs generics.S-Parser.runs p1
+          now.fields_of-self-initial.separator m os now.input.old now.fields_of-self.parser now.fields_of-self.separator
+      × generics.C-Accumulate.holds now.acc (o ∷ os)
+      × (suc (length os) ≡ now.count) × (now.count ≤ now.most)
+      × (now.least ≡ now.fields_of-self-initial.least) × (now.most ≡ now.fields_of-self-initial.most)
+      × (now.fields_of-self-initial.least ≤ now.fields_of-self-initial.most);
+  items-measure = λ now. now.most - now.count;
+}
+
+abbrev pub ascii-run_len {𝓁} : (generics : _) → ascii-run_len-given {𝓁, _} generics
+ascii-run_len generics = record {
+  run = λ now.
+      (take now.count (drop now.from (generics.I-Stream.bytes now.input.now))
+        ++ run_of (digit_test now.hex) (drop now.count (drop now.from (generics.I-Stream.bytes now.input.now)))
+        ≡ run_of (digit_test now.hex) (drop now.from (generics.I-Stream.bytes now.input.now)))
+      × (now.left ≡ length (drop now.from (generics.I-Stream.bytes now.input.now))) × (now.count ≤ now.left);
+  run-measure = λ now. now.left - now.count;
+}
+
+abbrev pub ascii-fold_digits {𝓁} : (generics : _) → ascii-fold_digits-given {𝓁, _} generics
+ascii-fold_digits generics = record {
+  fold = λ now.
+      (generics.O-Uint.value now.value
+        ≡ digits_from (digit_of now.hex) (base_of now.hex) 0 (take now.i (drop now.from (generics.I-Stream.bytes now.input.now))))
+      × (generics.O-Uint.value now.value ≤ generics.O-Uint.largest)
+      × (now.base ≡ base_of now.hex) × (now.i ≤ now.count)
+      × (now.left ≡ length (drop now.from (generics.I-Stream.bytes now.input.now))) × (now.i ≤ now.left);
+  fold-measure = λ now. now.count - now.i;
+}

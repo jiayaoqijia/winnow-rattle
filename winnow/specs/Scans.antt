@@ -1,0 +1,82 @@
+-- Copyright 2026 The winnow-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Facts about runs of tokens, for the loops that read them.
+
+from Rattle.winnow.specs.Meaning use Takes
+from Rattle.winnow.specs.Meaning use IsPrefix
+from Rattle.winnow.specs.Tokens use AllSay, Misses, Reads, Spans, Stops
+from std.Bool use Bool, false, true, not, beq
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Option use Option, none, some
+from std.Path use refl, subst, sym, ◌∙◌, ◌≡◌, ap
+from std.Logic use Lift, ◌⊎◌, ◌↔◌, inl, inr
+from Prim.Native.Nat use ℕ, suc, zero, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from native.List use length, length-append
+
+pub reads-snoc : {T : Type 0} (F : List ℕ → T → List ℕ → Type 0) (bs : List ℕ) (ts : List T) (mid : List ℕ) (t : T)
+    (rest : List ℕ) → Reads F bs ts mid → F mid t rest → Reads F bs (ts ++ [ t ]) rest
+reads-snoc F bs [] mid t rest same f = (rest, subst (λ b. F b t rest) same f, refl)
+reads-snoc F bs (u ∷ us) mid t rest r f = (r.0, r.1, reads-snoc F r.0 us mid t rest r.2 f)
+
+pub all-snoc {ℓ} : {S T : Type 0} (says : S → T → Bool → Type ℓ) (s : S) (want : Bool) (ts : List T) (t : T)
+    → AllSay says s want ts → says s t want → AllSay says s want (ts ++ [ t ])
+all-snoc says s want [] t _ said = (said, tt)
+all-snoc says s want (u ∷ us) t all said = (all.0, all-snoc says s want us t all.1 said)
+
+pub reads-shorter : {T : Type 0} (F : List ℕ → T → List ℕ → Type 0)
+    (shorter : (bs : List ℕ) (t : T) (rest : List ℕ) → F bs t rest → length rest < length bs)
+    (bs : List ℕ) (ts : List T) (rest : List ℕ) → Reads F bs ts rest → length rest + length ts ≤ length bs
+reads-shorter F shorter bs [] rest same = omega (ap length same)
+reads-shorter F shorter bs (u ∷ us) rest r =
+    omega (shorter bs u r.0 r.1, reads-shorter F shorter r.0 us rest r.2)
+
+pub length-snoc : {T : Type 0} (ts : List T) (t : T) → length (ts ++ [ t ]) ≡ length ts + 1
+length-snoc ts t = length-append ts [ t ]
+
+pub beq-same : (a b : Bool) → beq a b ≡ true → a ≡ b
+beq-same false false _ = refl
+beq-same false true bad = absurd (cc only bad)
+beq-same true false bad = absurd (cc only bad)
+beq-same true true _ = refl
+
+pub beq-other : (a b : Bool) → beq a b ≡ false → a ≡ not b
+beq-other false false bad = absurd (cc only bad)
+beq-other false true _ = refl
+beq-other true false _ = refl
+beq-other true true bad = absurd (cc only bad)
+
+pub says-as {ℓ} : {S T : Type 0} (says : S → T → Bool → Type ℓ) (s : S) (t : T) (a b : Bool) → a ≡ b → says s t a
+    → says s t b
+says-as says s t a b same said = subst (λ x. says s t x) same said
+
+
+pub took : {T : Type 0} (F : List ℕ → T → List ℕ → Type 0) (bs : List ℕ) (o : Option T) (t : T) (rest : List ℕ)
+    → o ≡ some t → Takes F bs o rest → F bs t rest
+took F bs o t rest same tk = subst (λ x. Takes F bs x rest) same tk
+
+pub took-none : {T : Type 0} (F : List ℕ → T → List ℕ → Type 0) (bs : List ℕ) (o : Option T) (rest : List ℕ)
+    → o ≡ none → Takes F bs o rest → (bs ≡ []) × (rest ≡ bs)
+took-none F bs o rest same tk = subst (λ x. Takes F bs x rest) same tk
+
+pub misses-snoc : {T : Type 0} (F : List ℕ → T → List ℕ → Type 0) (literal bs : List ℕ) (ts : List T) (mid : List ℕ)
+    (t : T) (rest : List ℕ) → Misses F literal bs ts mid → ¬ IsPrefix literal mid → F mid t rest
+    → Misses F literal bs (ts ++ [ t ]) rest
+misses-snoc F literal bs [] mid t rest same miss f =
+    (subst (λ b. ¬ IsPrefix literal b) same miss, (rest, subst (λ b. F b t rest) same f, refl))
+misses-snoc F literal bs (u ∷ us) mid t rest m miss f =
+    (m.0, (m.1.0, m.1.1, misses-snoc F literal m.1.0 us mid t rest m.1.2 miss f))
+
+pub misses-shorter : {T : Type 0} (F : List ℕ → T → List ℕ → Type 0)
+    (shorter : (bs : List ℕ) (t : T) (rest : List ℕ) → F bs t rest → length rest < length bs)
+    (literal bs : List ℕ) (ts : List T) (rest : List ℕ) → Misses F literal bs ts rest → length rest + length ts ≤ length bs
+misses-shorter F shorter literal bs [] rest same = omega (ap length same)
+misses-shorter F shorter literal bs (u ∷ us) rest m =
+    omega (shorter bs u m.1.0 m.1.1, misses-shorter F shorter literal m.1.0 us rest m.1.2)
+
+pub false-not {ℓ} : (P : Type ℓ) (r : Bool) → (r ≡ true) ↔ P → r ≡ false → ¬ P
+false-not P r iff is p = absurd (cc only (sym is ∙ iff.1 p))
+
+pub length-zero : {T : Type 0} (l : List T) → length l ≡ 0 → l ≡ []
+length-zero [] _ = refl
+length-zero (x ∷ xs) e = absurd (omega e)

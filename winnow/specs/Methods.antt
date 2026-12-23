@@ -1,0 +1,68 @@
+-- Copyright 2026 The winnow-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What the parsers that the methods of `Parser` make do, from what the parser does.
+
+from Rattle.winnow.types use error-ErrMode, Backtrack, Cut
+from Rattle.winnow.specs.Meaning use IsBacktrack, IsCut, inner
+from Rattle.winnow.specs.Combinators use Runs, mv
+from RattleOwnership.References use MutValue, RefValue
+from std.Bool use Bool, false, true
+from std.List use List, []
+from std.Path use ◌≡◌
+from std.Logic use Lift, ◌⊎◌, ◌≢◌
+from Prim.Native.Nat use ℕ, ◌-◌, ◌≤◌, ◌<◌
+from native.List use drop, length, take
+from RattleGenerated.Prelude use Result, Ok, Err
+
+-- `value`: a clone of the value for each output.
+abbrev pub Valued {ℓ} : {I P O O2 E : Type 0} → Runs {ℓ} P I O E → (O2 → O2 → Type 0) → Runs {ℓ} (P × O2) I O2 E
+Valued {O = O} R is_clone p input (Ok v) q = (o : O) × R p.0 input (Ok o) q.0 × Lift {0, ℓ} (is_clone p.1 v × (q.1 ≡ p.1))
+Valued R is_clone p input (Err e) q = R p.0 input (Err e) q.0 × Lift {0, ℓ} (q.1 ≡ p.1)
+
+-- `void`: `()` for each output.
+abbrev pub Voided {ℓ} : {I P O E : Type 0} → Runs {ℓ} P I O E → Runs {ℓ} P I Unit E
+Voided {O = O} R p input (Ok _) q = (o : O) × R p input (Ok o) q
+Voided R p input (Err e) q = R p input (Err e) q
+
+-- `try_map`: the function's `Ok`, or a `Backtrack` from where the parser began if it gives an `Err`.
+abbrev pub TryMapped {ℓ} : {I P G O O2 E E2 : Type 0} → Runs {ℓ} P I O E
+    → (G → O → Result O2 E2 → G → Type ℓ) → Runs {ℓ} (P × G) I O2 E
+TryMapped {O = O} R post p input (Ok v) q = (o : O) × R p.0 input (Ok o) q.0 × post p.1 o (Ok v) q.1
+TryMapped {I = I} {O = O} {O2 = O2} {E2 = E2} R post p input (Err e) q =
+    (R p.0 input (Err e) q.0 × Lift {0, ℓ} (q.1 ≡ p.1))
+    ⊎ ((mid : I) × (o : O) × (x : E2) × R p.0 (mv input.old mid) (Ok o) q.0 × post p.1 o (Err x) q.1
+      × Lift {0, ℓ} (IsBacktrack {O = O2} (Err e) × (input.new ≡ input.old)))
+
+-- `verify`: the output if the test passes it, or a `Backtrack` from where the parser began.
+abbrev pub Verified {ℓ} : {I P G O E : Type 0} → Runs {ℓ} P I O E → (G → RefValue O → Bool → G → Type ℓ)
+    → Runs {ℓ} (P × G) I O E
+Verified R post p input (Ok o) q = R p.0 input (Ok o) q.0 × post p.1 (record { now = o }) true q.1
+Verified {I = I} {O = O} R post p input (Err e) q =
+    (R p.0 input (Err e) q.0 × Lift {0, ℓ} (q.1 ≡ p.1))
+    ⊎ ((mid : I) × (o : O) × R p.0 (mv input.old mid) (Ok o) q.0 × post p.1 (record { now = o }) false q.1
+      × Lift {0, ℓ} (IsBacktrack {O = O} (Err e) × (input.new ≡ input.old)))
+
+-- `take`: the slice of the input that the parser read.
+abbrev pub Taken {ℓ} : {I P O X E : Type 0} → (I → List ℕ) → (List ℕ → ℕ → Type 0) → (X → List ℕ) → Runs {ℓ} P I O E
+    → Runs {ℓ} P I X E
+Taken {I = I} {O = O} bytes Cuts sb R p input (Ok x) q =
+    (mid : I) × (o : O) × R p (mv input.old mid) (Ok o) q
+    × Lift {0, ℓ} ((length (bytes mid) ≤ length (bytes input.old))
+      × Cuts (bytes input.old) (length (bytes input.old) - length (bytes mid))
+      × (sb x ≡ take (length (bytes input.old) - length (bytes mid)) (bytes input.old))
+      × (bytes input.new ≡ drop (length (bytes input.old) - length (bytes mid)) (bytes input.old)))
+Taken {I = I} {O = O} {X = X} bytes Cuts sb R p input (Err e) q =
+    R p input (Err e) q
+    ⊎ ((o : O) × R p input (Ok o) q
+      × Lift {0, ℓ} (IsCut {O = X} (Err e) × ¬ ((length (bytes input.new) ≤ length (bytes input.old))
+        × Cuts (bytes input.old) (length (bytes input.old) - length (bytes input.new)))))
+
+-- `parse`: the output, if the parser reads all of the input; else where it stopped, and its error.
+abbrev pub Parses {ℓ} : {I P O E X : Type 0} → (I → List ℕ) → Runs {ℓ} P I O E → (X → ℕ) → (X → E) → P → I
+    → Result O X → P → Type ℓ
+Parses {I = I} bytes R offset inner_of p i (Ok o) q = (j : I) × R p (mv i j) (Ok o) q × Lift {0, ℓ} (bytes j ≡ [])
+Parses {I = I} {O = O} {E = E} bytes R offset inner_of p i (Err x) q =
+    (j : I) × Lift {0, ℓ} (offset x ≡ length (bytes i) - length (bytes j))
+    × (((e : error-ErrMode E) × R p (mv i j) (Err e) q × Lift {0, ℓ} (inner_of x ≡ inner e))
+      ⊎ ((o : O) × R p (mv i j) (Ok o) q × Lift {0, ℓ} (bytes j ≢ [])))

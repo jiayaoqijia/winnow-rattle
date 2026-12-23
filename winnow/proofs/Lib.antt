@@ -1,0 +1,24 @@
+-- Copyright 2026 The winnow-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Stream
+pub mod Tokens
+pub mod Combinators
+pub mod Methods
+pub mod Ascii
+pub mod Numbers
+
+from Rattle.core.specs.Lemmas.Auto use auto
+pub from Rattle.winnow.crate.proofs.Stream use
+    stream-specs_starts_with-loop-i-preserved, stream-specs_starts_with-returns,
+    stream-specs_starts_with-returns-then-bytes-literal
+pub from Rattle.winnow.crate.proofs.Tokens use *
+pub from Rattle.winnow.crate.proofs.Combinators use *
+pub from Rattle.winnow.crate.proofs.Methods use *
+pub from Rattle.winnow.crate.proofs.Ascii use *
+pub from Rattle.winnow.crate.proofs.Numbers use *
+
+pub ruleset default_tactic = (auto)

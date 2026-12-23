@@ -1,0 +1,227 @@
+-- Copyright 2026 The winnow-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod Numbers ⦃this_target : ThisTarget⦄ where
+
+from Rattle.winnow.crate.needs use
+    ascii-run_len-run-preserved-goal, ascii-run_len-returns-goal, ascii-fold_digits-returns-in-None-goal,
+    ascii-fold_digits-fold-preserved-goal, ascii-fold_digits-returns-goal, ascii-hex_uint-returns-in-None-goal,
+    stream-impl-Stream-for-a-u8-byte_at-returns-goal, stream-impl-Stream-for-a-str-byte_at-returns-goal
+from Rattle.winnow.specs use Pushed, run_of, digits_from, digit_of, digit_test, base_of
+from Rattle.core.specs.Lemmas.Unsafe.Elements use take_next, drop_next, at_drop
+from native.List use
+    drop, get_elem?, get_elem?-eq-get_or, get_elem?-eq-none, get_or, length, length-take_of_le, take, take-add,
+    take_of_length-le, drop_of_length-le, drop-drop
+from native.Nat use mul-le-mul_left, mul-le-mul_right, mul_assoc, mul_comm, pow-zero, pow-suc, pow-le-pow_right
+from native.Decide use dec_lt
+from std.List use List, [], ◌∷◌, ◌++◌, append-nil, append_assoc
+from std.Option use Option, none, some
+from std.Bool use Bool, false, true
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from std.Logic use inl, inr, ◌⊎◌
+from Prim.Native.Nat use ℕ, suc, zero, ◌+◌, ◌-◌, ◌*◌, ◌^◌, ◌<◌, ◌≤◌
+
+-- A run of digits, one byte at a time.
+pub run-cons-true : (t : ℕ → Bool) (b : ℕ) (r : List ℕ) → t b ≡ true → run_of t (b ∷ r) ≡ b ∷ run_of t r
+run-cons-true t b r e = rw e refl
+
+pub run-cons-false : (t : ℕ → Bool) (b : ℕ) (r : List ℕ) → t b ≡ false → run_of t (b ∷ r) ≡ []
+run-cons-false t b r e = rw e refl
+
+pub run-step : (t : ℕ → Bool) (bs : List ℕ) (c : ℕ) {b : ℕ} → get_elem? bs c ≡ some b → t b ≡ true
+    → take c bs ++ run_of t (drop c bs) ≡ run_of t bs → take (c + 1) bs ++ run_of t (drop (c + 1) bs) ≡ run_of t bs
+run-step t bs c {b} found tb inv =
+    rw (take_next bs c found, append_assoc) (rw (drop_next bs c found, run-cons-true t b (drop (c + 1) bs) tb) at inv)
+
+pub run-stop : (t : ℕ → Bool) (bs : List ℕ) (c : ℕ) {b : ℕ} → get_elem? bs c ≡ some b → t b ≡ false
+    → take c bs ++ run_of t (drop c bs) ≡ run_of t bs → take c bs ≡ run_of t bs
+run-stop t bs c {b} found tb inv =
+    rw (drop_next bs c found, run-cons-false t b (drop (c + 1) bs) tb, append-nil) at inv
+
+pub run-end : (t : ℕ → Bool) (bs : List ℕ) (c : ℕ) → length bs ≤ c
+    → take c bs ++ run_of t (drop c bs) ≡ run_of t bs → take c bs ≡ run_of t bs
+run-end t bs c h inv = rw (drop_of_length-le bs h, append-nil) at inv
+
+-- Each element in range is there.
+pub missing-past : (bs : List ℕ) (i : ℕ) → get_elem? bs i ≡ none → length bs ≤ i
+missing-past bs i e = elim (dec_lt i (length bs)) [
+  | yes lt ↦ absurd (none-some (sym e ∙ get_elem?-eq-get_or bs 0 lt))
+  | no ge ↦ omega ge
+  ]
+  where
+    none-some : {x : ℕ} → Path (Option ℕ) none (some x) → ⊥
+    none-some p = cc p
+
+-- Indexing past a drop.
+pub get-drop : (l : List ℕ) (n i : ℕ) → get_elem? (drop n l) i ≡ get_elem? l (n + i)
+get-drop l n i = sym (at_drop (drop n l) i) ∙ ap (λ k. get_elem? k 0) (drop-drop i n l) ∙ at_drop l (n + i)
+
+-- The value of digits.
+pub digits-snoc : (d : ℕ → ℕ) (base acc : ℕ) (xs : List ℕ) (x : ℕ)
+    → digits_from d base acc (xs ++ [ x ]) ≡ digits_from d base acc xs * base + d x
+digits-snoc d base acc [] x = refl
+digits-snoc d base acc (y ∷ ys) x = digits-snoc d base (acc * base + d y) ys x
+
+pub fold-step : (d : ℕ → ℕ) (base : ℕ) (bs : List ℕ) (i : ℕ) {b : ℕ} → get_elem? bs i ≡ some b
+    → digits_from d base 0 (take (i + 1) bs) ≡ digits_from d base 0 (take i bs) * base + d b
+fold-step d base bs i {b} found = rw (take_next bs i found) (digits-snoc d base 0 (take i bs) b)
+
+pub digits-append : (d : ℕ → ℕ) (base acc : ℕ) (xs ys : List ℕ)
+    → digits_from d base acc (xs ++ ys) ≡ digits_from d base (digits_from d base acc xs) ys
+digits-append d base acc [] ys = refl
+digits-append d base acc (x ∷ xs) ys = digits-append d base (acc * base + d x) xs ys
+
+pub digits-grow : (d : ℕ → ℕ) (base : ℕ) → 0 < base → (acc : ℕ) (ys : List ℕ) → acc ≤ digits_from d base acc ys
+digits-grow d base pos acc [] = omega
+digits-grow d base pos acc (y ∷ ys) =
+    let scaled : acc * 1 ≤ acc * base = mul-le-mul_left acc pos in
+    omega (scaled, digits-grow d base pos (acc * base + d y) ys)
+
+pub digits-mono : (d : ℕ → ℕ) (base : ℕ) → 0 < base → (bs : List ℕ) (m n : ℕ) → m ≤ n
+    → digits_from d base 0 (take m bs) ≤ digits_from d base 0 (take n bs)
+digits-mono d base pos bs m n h =
+    let e : m + (n - m) ≡ n = omega in
+    let q : digits_from d base 0 (take m bs) ≤ digits_from d base 0 (take (m + (n - m)) bs) =
+      rw (take-add m (n - m) bs, digits-append d base 0 (take m bs) (take (n - m) (drop m bs)))
+        (digits-grow d base pos (digits_from d base 0 (take m bs)) (take (n - m) (drop m bs))) in
+    subst (λ k. digits_from d base 0 (take m bs) ≤ digits_from d base 0 (take k bs)) e q
+
+pub base-pos : (hex : Bool) → 0 < base_of hex
+base-pos true = omega
+base-pos false = omega
+
+-- A hex number of `n` digits is less than 16 to the `n`.
+pub hex-digit-lt : (b : ℕ) → digit_test true b ≡ true → digit_of true b < 16
+hex-digit-lt b e = grind
+
+pub hex-bound : (acc : ℕ) (bs : List ℕ)
+    → digits_from (digit_of true) 16 acc (run_of (digit_test true) bs) < (acc + 1) * 16 ^ length (run_of (digit_test true) bs)
+hex-bound acc [] = omega (pow-zero 16)
+hex-bound acc (b ∷ bs) = go (digit_test true b) refl (hex-bound (acc * 16 + digit_of true b) bs)
+  where
+    go : (k : Bool) → digit_test true b ≡ k
+      → digits_from (digit_of true) 16 (acc * 16 + digit_of true b) (run_of (digit_test true) bs)
+        < (acc * 16 + digit_of true b + 1) * 16 ^ length (run_of (digit_test true) bs)
+      → digits_from (digit_of true) 16 acc (run_of (digit_test true) (b ∷ bs))
+        < (acc + 1) * 16 ^ length (run_of (digit_test true) (b ∷ bs))
+    go true e ih =
+      let r = run_of (digit_test true) bs in
+      let p = 16 ^ length r in
+      let small : acc * 16 + digit_of true b + 1 ≤ (acc + 1) * 16 = omega (hex-digit-lt b e) in
+      let wide : (acc * 16 + digit_of true b + 1) * p ≤ (acc + 1) * 16 * p = mul-le-mul_right p small in
+      let same : (acc + 1) * 16 * p ≡ (acc + 1) * (p * 16) = mul_assoc (acc + 1) 16 p ∙ ap (λ x. (acc + 1) * x) (mul_comm 16 p) in
+      let power : 16 ^ length (b ∷ r) ≡ p * 16 = pow-suc 16 (length r) in
+      rw (run-cons-true (digit_test true) b bs e, power) (omega (ih, wide, same))
+    go false e _ = rw (run-cons-false (digit_test true) b bs e) (omega (pow-zero 16))
+
+pub stream-impl-Stream-for-a-u8-byte_at-returns {𝓁} : stream-impl-Stream-for-a-u8-byte_at-returns-goal {𝓁}
+stream-impl-Stream-for-a-u8-byte_at-returns known = elim known.if-index-len.branch [
+  | inl way ↦ way.value-is ∙ sym way.element-self.is
+  | inr way ↦ way.value-is ∙ sym (get_elem?-eq-none known.args.self.now.now (omega (way.if-index-len.is, known.len.ensures.value)))
+  ]
+
+pub stream-impl-Stream-for-a-str-byte_at-returns {𝓁} : stream-impl-Stream-for-a-str-byte_at-returns-goal {𝓁}
+stream-impl-Stream-for-a-str-byte_at-returns known =
+  let same = known.as_bytes-bytes.ensures.same in
+  rw (sym same) (elim known.if-index-len.branch [
+    | inl way ↦ way.value-is ∙ sym way.element-bytes.is
+    | inr way ↦
+        way.value-is ∙ sym (get_elem?-eq-none known.as_bytes-bytes.result.now (omega (way.if-index-len.is, known.len.ensures.value)))
+    ])
+
+pub ascii-run_len-run-preserved {𝓁} : ascii-run_len-run-preserved-goal {𝓁}
+ascii-run_len-run-preserved generics known =
+  let whole = generics.I-Stream.bytes known.args.input.now in
+  let bs = drop known.args.from whole in
+  let inv = known.run.invariant in
+  let found : get_elem? bs known.run.count ≡ some known.in-Some.field-0 =
+    get-drop whole known.args.from known.run.count ∙ sym known.byte_at.ensures.value ∙ known.in-Some.is in
+  let tb : digit_test known.args.hex known.in-Some.field-0 ≡ true =
+    sym known.is_digit.ensures.value ∙ known.if-not-is_digit.is in
+  rw known.count.is
+    (run-step (digit_test known.args.hex) bs known.run.count found tb inv.0, inv.1, omega (inv.2, known.run-test.is))
+
+pub ascii-run_len-returns {𝓁} : ascii-run_len-returns-goal {𝓁}
+ascii-run_len-returns generics known =
+  let whole = generics.I-Stream.bytes known.args.input.now in
+  let bs = drop known.args.from whole in
+  let t = digit_test known.args.hex in
+  let inv = known.run.invariant in
+  elim known.after-run.branch [
+  | inl way ↦
+      let gone : get_elem? bs known.run.count ≡ none =
+        get-drop whole known.args.from known.run.count ∙ sym way.byte_at.ensures.value ∙ way.in-None.is in
+      let past = missing-past bs known.run.count gone in
+      (run-end t bs known.run.count past inv.0, omega (inv.1, inv.2))
+  | inr rest ↦ elim rest [
+      | inl way ↦
+          let found : get_elem? bs known.run.count ≡ some way.in-Some.field-0 =
+            get-drop whole known.args.from known.run.count ∙ sym way.byte_at.ensures.value ∙ way.in-Some.is in
+          let tb : t way.in-Some.field-0 ≡ false = sym way.is_digit.ensures.value ∙ way.if-not-is_digit.is in
+          (run-stop t bs known.run.count found tb inv.0, omega (inv.1, inv.2))
+      | inr way ↦ (run-end t bs known.run.count (omega (inv.1, way.run-test.is)) inv.0, omega (inv.1, inv.2))
+      ]
+  ]
+
+pub ascii-fold_digits-returns-in-None {𝓁} : ascii-fold_digits-returns-in-None-goal {𝓁}
+ascii-fold_digits-returns-in-None generics known =
+  let whole = generics.I-Stream.bytes known.args.input.now in
+  let bs = drop known.args.from whole in
+  let hex = known.args.hex in
+  let inv = known.fold.invariant in
+  let found : get_elem? bs known.fold.i ≡ some known.in-Some.field-0 =
+    get-drop whole known.args.from known.fold.i ∙ sym known.byte_at.ensures.value ∙ known.in-Some.is in
+  let over = rw (known.in-None-push.is, inv.0, inv.2, known.digit_value.ensures.value) at known.push.ensures.value in
+  let next = rw (sym (fold-step (digit_of hex) (base_of hex) bs known.fold.i found)) at over in
+  let mono = digits-mono (digit_of hex) (base_of hex) (base-pos hex) bs (known.fold.i + 1) known.args.count
+    (omega known.if-i-count.is) in
+  omega (next, mono)
+
+pub ascii-fold_digits-fold-preserved {𝓁} : ascii-fold_digits-fold-preserved-goal {𝓁}
+ascii-fold_digits-fold-preserved generics known =
+  let whole = generics.I-Stream.bytes known.args.input.now in
+  let bs = drop known.args.from whole in
+  let hex = known.args.hex in
+  let inv = known.fold.invariant in
+  let found : get_elem? bs known.fold.i ≡ some known.in-Some.field-0 =
+    get-drop whole known.args.from known.fold.i ∙ sym known.byte_at.ensures.value ∙ known.in-Some.is in
+  let p = rw (known.in-Some-push.is, inv.0, inv.2, known.digit_value.ensures.value) at known.push.ensures.value in
+  let step = fold-step (digit_of hex) (base_of hex) bs known.fold.i found in
+  rw (known.i.is, step)
+    (p.0, subst (λ x. x ≤ generics.O-Uint.largest) (sym p.0) p.1, inv.2, omega (inv.3, known.if-i-count.is), inv.4,
+     omega (inv.5, known.if-i-left.is))
+
+pub ascii-fold_digits-returns {𝓁} : ascii-fold_digits-returns-goal {𝓁}
+ascii-fold_digits-returns generics known =
+  let whole = generics.I-Stream.bytes known.args.input.now in
+  let bs = drop known.args.from whole in
+  let inv = known.fold.invariant in
+  let at_count : take known.fold.i bs ≡ take known.args.count bs = elim known.after-fold.branch [
+    | inl way ↦
+        let past = missing-past bs known.fold.i
+          (get-drop whole known.args.from known.fold.i ∙ sym way.byte_at.ensures.value ∙ way.in-None.is) in
+        take_of_length-le bs past ∙ sym (take_of_length-le bs (omega (past, way.if-i-count.is)))
+    | inr rest ↦ elim rest.not-then-i-count.branch [
+        | inl way ↦ ap (λ k. take k bs) (omega (inv.3, way.if-i-count.is))
+        | inr way ↦
+            take_of_length-le bs (omega (inv.4, way.if-i-left.is))
+            ∙ sym (take_of_length-le bs (omega (inv.4, way.if-i-left.is, way.if-i-count.is)))
+        ]
+    ] in
+  let hex = known.args.hex in
+  subst (λ l. Pushed generics.O-Uint.value generics.O-Uint.largest (some known.fold.value)
+      (digits_from (digit_of hex) (base_of hex) 0 l))
+    at_count (inv.0, subst (λ x. x ≤ generics.O-Uint.largest) inv.0 inv.1)
+
+pub ascii-hex_uint-returns-in-None {𝓁} : ascii-hex_uint-returns-in-None-goal {𝓁}
+ascii-hex_uint-returns-in-None generics known =
+  let bs = generics.I-Stream.bytes known.args.input.old in
+  let c = known.run_len-count.result in
+  let run = known.run_len-count.ensures.value in
+  let most = known.hex_digits-most.ensures.value in
+  let over = rw (known.in-None.is, run.0) at known.fold_digits.ensures.value in
+  let len : length (run_of (digit_test true) bs) ≡ c = rw (sym run.0) (length-take_of_le c bs run.1) in
+  let bound = rw len at (hex-bound 0 bs) in
+  let wide : 16 ^ c ≤ 16 ^ generics.O-Uint.nibbles = pow-le-pow_right {n = 16} omega (omega (known.if-count-most.is, most.0)) in
+  absurd (omega (over, bound, wide, most.1))

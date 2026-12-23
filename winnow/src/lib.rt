@@ -1,0 +1,21 @@
+// Copyright 2026 The winnow-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Parser combinators over `&str` and `&[u8]`, with the interface of the Rust crate `winnow`. Each parser has one
+//! meaning: a relation from the input before it to its result and the input after it, and each combinator's contract
+//! gives its meaning from those of its parts.
+
+#![targets("x86_64-linux")]
+#![total]
+
+pub mod ascii;
+pub mod combinator;
+pub mod error;
+pub mod stream;
+pub mod parser;
+pub mod impls;
+pub mod token;
+
+pub use error::{ContextError, ErrMode, ModalResult, ParseError, ParserError};
+pub use parser::Parser;
+pub use stream::{Range, Stream};

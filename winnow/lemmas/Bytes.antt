@@ -1,0 +1,176 @@
+-- Copyright 2026 The winnow-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- On `&[u8]`, whose tokens are its bytes: `take_while` reads exactly the run of bytes that its set says yes to, and a
+-- byte as a parser reads exactly that byte.
+
+from Rattle.winnow.types use error-ErrMode, Backtrack, Cut
+from Rattle.winnow.specs.Meaning use EitherSays, Exactly, IsBacktrack, IsCut
+from Rattle.winnow.specs.Tokens use AllSay, OneOf, Reads, Spans, Stops, TakesWhile
+from Rattle.winnow.specs.Numbers use run_of
+from RattleGenerated.Prelude use Result, Ok, Err
+from native.Bool use eqb
+from native.List use drop, drop_left, length, length-append, take, take_left
+from std.Bool use Bool, false, true, cond, not, ◌||◌
+from std.List use List, [], ◌∷◌, ◌++◌, append-nil
+from Rattle.winnow.specs.Lemmas.Laws use All
+from std.Logic use Lift, inl, inr, ◌⊎◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from Prim.Native.Nat use ℕ, suc, zero, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+
+-- The front byte and the cuts of `&[u8]`.
+abbrev pub ByteFront : List ℕ → ℕ → List ℕ → Type 0
+ByteFront bs t rest = bs ≡ t ∷ rest
+
+abbrev pub ByteCuts : List ℕ → ℕ → Type 0
+ByteCuts bs n = n ≤ length bs
+
+-- A set that says of each byte what `test` says.
+abbrev pub Decides {ℓ} : {S : Type 0} → (S → ℕ → Bool → Type ℓ) → S → (ℕ → Bool) → Type ℓ
+Decides says s test = (t : ℕ) (b : Bool) → says s t b → Lift {0, ℓ} (b ≡ test t)
+
+pub exactly-decides {ℓ} : {S : Type 0} (f : S → ℕ → Bool) (s : S) → Decides {ℓ} (Exactly f) s (f s)
+exactly-decides f s t b h = h
+
+pub either-decides {ℓ} : {A B : Type 0} (f : A → ℕ → Bool) (g : B → ℕ → Bool) (s : A × B)
+    → Decides {ℓ} (EitherSays (Exactly f) (Exactly g)) s (λ t. f s.0 t || g s.1 t)
+either-decides f g s t b h = go h.0 h.1 h.2
+  where
+    go : (first : Bool) → Lift {0, ℓ} (first ≡ f s.0 t) → cond first (Lift {0, ℓ} (b ≡ true)) (Lift {0, ℓ} (b ≡ g s.1 t))
+      → Lift {0, ℓ} (b ≡ (f s.0 t || g s.1 t))
+    go true e k = record { lower = rw (sym e.lower) k.lower }
+    go false e k = record { lower = rw (sym e.lower) k.lower }
+
+pub length-zero : (l : List ℕ) → length l ≡ 0 → l ≡ []
+length-zero [] _ = refl
+length-zero (x ∷ xs) e = absurd (omega e)
+
+pub reads-bytes : (bs ts rest : List ℕ) → Reads ByteFront bs ts rest → bs ≡ ts ++ rest
+reads-bytes bs [] rest h = sym h
+reads-bytes bs (t ∷ ts) rest h = h.1 ∙ ap (λ l. t ∷ l) (reads-bytes h.0 ts rest h.2)
+
+mod _ {ℓ} {S : Type 0} (says : S → ℕ → Bool → Type ℓ) (s : S) (test : ℕ → Bool) (D : Decides says s test) where
+
+  pub all-says : (ts : List ℕ) → AllSay says s true ts → All (λ b. test b ≡ true) ts
+  all-says [] _ = tt
+  all-says (t ∷ ts) h = (sym (D t true h.0).lower, all-says ts h.1)
+
+  pub run-prefix : (ts rest : List ℕ) → AllSay says s true ts → run_of test (ts ++ rest) ≡ ts ++ run_of test rest
+  run-prefix [] rest _ = refl
+  run-prefix (t ∷ ts) rest h =
+      let e : true ≡ test t = (D t true h.0).lower in
+      rw (sym e) (ap (λ l. t ∷ l) (run-prefix ts rest h.1))
+
+  pub run-stops : (left : ℕ) (rest : List ℕ) → Stops ByteFront says s true left rest → (left ≡ 0 → rest ≡ [])
+      → run_of test rest ≡ []
+  run-stops left rest h done = elim h [
+    | inl a ↦ rw (done a.lower) refl
+    | inr b ↦ elim b [
+        | inl c ↦ rw c.lower refl
+        | inr d ↦
+            let e : false ≡ test d.0 = (D d.0 false d.3).lower in
+            rw (d.2.lower, sym e) refl
+        ]
+    ]
+
+  -- A longest run, on bytes, is the run.
+  pub spans-run : (most : ℕ) (bs : List ℕ) (count : ℕ) (rest : List ℕ) → length (run_of test bs) < most
+      → Spans ByteFront says s true most bs count rest
+      → (ts : List ℕ) × (bs ≡ ts ++ rest) × (run_of test bs ≡ ts) × (length ts ≡ count)
+  spans-run most bs count rest small h =
+      let parts = h.1.lower in
+      let whole = reads-bytes bs h.0 rest parts.0 in
+      let front : run_of test bs ≡ h.0 ++ run_of test rest = ap (run_of test) whole ∙ run-prefix h.0 rest h.2 in
+      let lens : length (run_of test bs) ≡ length h.0 + length (run_of test rest) =
+        ap length front ∙ length-append h.0 (run_of test rest) in
+      let empty : run_of test rest ≡ [] = run-stops (most - count) rest h.3 (λ z. absurd (omega (z, lens, parts.1, parts.2, small))) in
+      (h.0, whole, front ∙ ap (λ l. h.0 ++ l) empty ∙ append-nil h.0, parts.1)
+
+  -- What `take_while` reads, when it reads: the bytes it gives, all of which the set says yes to, and then the rest.
+  pub takes-ok : {X E : Type 0} (sb : X → List ℕ) (least most : ℕ) (bs : List ℕ) (x : X) (after : List ℕ)
+      → TakesWhile {E = E} ByteFront ByteCuts sb says s true least most bs (Ok x) after
+      → (least ≤ length (sb x)) × All (λ b. test b ≡ true) (sb x) × (bs ≡ sb x ++ after)
+  takes-ok sb least most bs x after h =
+      let parts = h.2.1.lower in
+      let whole = reads-bytes bs h.2.0 h.1 parts.0 in
+      let facts = h.3.lower in
+      let n_eq : length bs - length h.1 ≡ length h.2.0 = omega (ap length whole, length-append h.2.0 h.1) in
+      let taken : sb x ≡ h.2.0 = facts.3 ∙ ap (λ n. take n bs) n_eq ∙ ap (take (length h.2.0)) whole ∙ take_left h.2.0 h.1 in
+      let rest : after ≡ h.1 = facts.4 ∙ ap (λ n. drop n bs) n_eq ∙ ap (drop (length h.2.0)) whole ∙ drop_left h.2.0 h.1 in
+      (omega (facts.1, parts.1, ap length taken), subst (λ l. All (λ b. test b ≡ true) l) (sym taken) (all-says h.2.0 h.2.2),
+       whole ∙ ap (λ l. l ++ h.1) (sym taken) ∙ ap (λ l. sb x ++ l) (sym rest))
+
+
+-- What `take_while` gives on bytes.
+abbrev pub TakesRun : {X E : Type 0} → (X → List ℕ) → (ℕ → Bool) → ℕ → List ℕ → Result X (error-ErrMode E) → List ℕ
+    → Type 0
+TakesRun sb test least bs (Ok x) after =
+    (least ≤ length (run_of test bs)) × (sb x ≡ run_of test bs) × (after ≡ drop (length (run_of test bs)) bs)
+TakesRun {X = X} sb test least bs (Err e) after =
+    IsBacktrack {O = X} (Err e) × (length (run_of test bs) < least) × (after ≡ bs)
+
+pub takes-run {ℓ} : {S X E : Type 0} (says : S → ℕ → Bool → Type ℓ) (s : S) (test : ℕ → Bool) → Decides says s test
+    → (sb : X → List ℕ) (least most : ℕ) (bs : List ℕ) → least ≤ most → length (run_of test bs) < most
+    → (r : Result X (error-ErrMode E)) (after : List ℕ)
+    → TakesWhile ByteFront ByteCuts sb says s true least most bs r after → TakesRun sb test least bs r after
+takes-run says s test D sb least most bs ordered small (Ok x) after h =
+    let sr = spans-run says s test D most bs h.0 h.1 small h.2 in
+    let facts = h.3.lower in
+    let n_eq : length bs - length h.1 ≡ length sr.0 = omega (ap length sr.1, length-append sr.0 h.1) in
+    let taken : take (length bs - length h.1) bs ≡ run_of test bs =
+      ap (λ n. take n bs) n_eq ∙ ap (take (length sr.0)) sr.1 ∙ take_left sr.0 h.1 ∙ sym sr.2 in
+    let rest : drop (length bs - length h.1) bs ≡ drop (length (run_of test bs)) bs =
+      ap (λ n. drop n bs) (n_eq ∙ ap length (sym sr.2)) in
+    (omega (facts.1, sr.3, ap length sr.2), facts.3 ∙ taken, facts.4 ∙ rest)
+takes-run says s test D sb least most bs ordered small (Err e) after h = elim h.1 [
+  | inl a ↦ absurd (omega (a.lower.0, ordered))
+  | inr b ↦
+      let sr = spans-run says s test D most bs b.0 b.1 small b.2 in
+      let facts = b.3.lower in
+      elim facts.2 [
+      | inl few ↦ (facts.0, omega (few, sr.3, ap length sr.2), h.0.lower)
+      | inr nocut ↦ absurd (nocut (omega))
+      ]
+  ]
+
+-- A byte as a parser.
+mod _ {ℓ} {E : Type 0} (c : ℕ) where
+
+  pub byte-ok : (bs : List ℕ) (t : ℕ) (after : List ℕ)
+      → OneOf {ℓ} {E = E} ByteFront (Exactly (λ c t. eqb c t)) c true bs (Ok t) after → (t ≡ c) × (bs ≡ c ∷ after)
+  byte-ok bs t after h =
+      let same : t ≡ c = grind (h.1.lower) in
+      (same, h.0.lower ∙ ap (λ x. x ∷ after) same)
+
+  pub byte-at : (rest : List ℕ) (r : Result ℕ (error-ErrMode E)) (after : List ℕ)
+      → OneOf {ℓ} ByteFront (Exactly (λ c t. eqb c t)) c true (c ∷ rest) r after → (r ≡ Ok c) × (after ≡ rest)
+  byte-at rest (Ok t) after h =
+      let o = byte-ok (c ∷ rest) t after h in
+      (ap Ok o.0, sym (cc o.1))
+  byte-at rest (Err e) after h = elim h.1 [
+    | inl a ↦ absurd (cc a.lower)
+    | inr b ↦
+        let head : b.0 ≡ c = cc b.2.lower in
+        absurd (grind (head, b.3.lower))
+    ]
+
+  pub byte-empty : (r : Result ℕ (error-ErrMode E)) (after : List ℕ)
+      → OneOf {ℓ} ByteFront (Exactly (λ c t. eqb c t)) c true [] r after → IsBacktrack r
+  byte-empty (Ok t) after h = absurd (cc h.0.lower)
+  byte-empty (Err e) after h = h.0.lower.0
+
+-- What a byte as a parser gives.
+abbrev pub ByteRun : {E : Type 0} → ℕ → List ℕ → Result ℕ (error-ErrMode E) → List ℕ → Type 0
+ByteRun c bs (Ok t) after = (t ≡ c) × (bs ≡ c ∷ after)
+ByteRun c bs (Err e) after = IsBacktrack {O = ℕ} (Err e) × (after ≡ bs) × ((rest : List ℕ) → bs ≡ c ∷ rest → ⊥)
+
+pub byte-run {ℓ} : {E : Type 0} (c : ℕ) (bs : List ℕ) (r : Result ℕ (error-ErrMode E)) (after : List ℕ)
+    → OneOf {ℓ} ByteFront (Exactly (λ c t. eqb c t)) c true bs r after → ByteRun c bs r after
+byte-run {E = E} c bs (Ok t) after h = byte-ok {E = E} c bs t after h
+byte-run c bs (Err e) after h =
+    (h.0.lower.0, h.0.lower.1, λ rest e2. elim h.1 [
+      | inl a ↦ cc (sym a.lower ∙ e2)
+      | inr b ↦
+          let head : b.0 ≡ c = cc (sym b.2.lower ∙ e2) in
+          grind (head, b.3.lower)
+      ])

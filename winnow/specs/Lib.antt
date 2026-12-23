@@ -1,0 +1,26 @@
+-- Copyright 2026 The winnow-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What each parser does, as a relation between the bytes of the input before it, its result, and the bytes after it.
+
+pub mod Meaning
+pub from Meaning use *
+pub use Rattle.core.specs.Text.Utf8 as utf8
+pub use Rattle.core.specs.Text.Str as str
+pub mod Tokens
+pub from Tokens use *
+pub mod Streams
+pub from Streams use byte_shorter, char_shorter
+pub mod Scans
+pub from Scans use *
+pub mod Combinators
+pub from Combinators use *
+pub mod Choices
+pub from Choices use *
+pub mod Methods
+pub from Methods use *
+pub mod Ascii
+pub from Ascii use *
+pub mod Numbers
+pub from Numbers use *
+pub mod Lemmas

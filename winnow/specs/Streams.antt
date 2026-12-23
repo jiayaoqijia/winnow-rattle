@@ -1,0 +1,22 @@
+-- Copyright 2026 The winnow-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Facts about the two kinds of input.
+
+from Rattle.core.specs.Text.Utf8 use IsFirst, encode
+from std.Bool use cond
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Path use ap, sym, ◌∙◌, ◌≡◌
+from Prim.Native.Nat use ℕ, suc, ◌+◌, ◌<◌, ◌≤◌
+from native.List use length, length-append
+
+pub byte_shorter : (bs : List ℕ) (t : ℕ) (rest : List ℕ) → bs ≡ t ∷ rest → length rest < length bs
+byte_shorter bs t rest is = omega (ap length is)
+
+encode-long : (c : ℕ) → 1 ≤ length (encode c)
+unfolding encode
+encode-long c = grind
+
+pub char_shorter : (bs : List ℕ) (c : ℕ) (rest : List ℕ) → IsFirst bs c rest → length rest < length bs
+char_shorter bs c rest first =
+    omega (ap length first.1, length-append (encode c) rest, encode-long c)

@@ -1,0 +1,42 @@
+-- Copyright 2026 The winnow-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod Ascii ⦃this_target : ThisTarget⦄ where
+
+from Rattle.winnow.crate.needs use
+    ascii-digit1-returns-goal, ascii-alpha1-returns-goal, ascii-space0-returns-goal, ascii-multispace0-returns-goal
+from Rattle.winnow.specs use takes-lower
+from RattleGenerated.Prelude use true
+
+pub ascii-digit1-returns {𝓁} : ascii-digit1-returns-goal {𝓁}
+ascii-digit1-returns generics known =
+    let tw = known.take_while.ensures.value in
+    takes-lower generics.I-Stream.Front generics.I-Token-AsChar.code 0 true generics.I-Stream.Cuts
+      generics.I-Stream.slice_bytes 1 18446744073709551615 (generics.I-Stream.bytes known.args.input.old)
+      known.parse_next.result (generics.I-Stream.bytes known.args.input.new)
+      (rw (tw.2, tw.1.0, tw.1.1) at known.parse_next.ensures.value.0)
+
+pub ascii-alpha1-returns {𝓁} : ascii-alpha1-returns-goal {𝓁}
+ascii-alpha1-returns generics known =
+    let tw = known.take_while.ensures.value in
+    takes-lower generics.I-Stream.Front generics.I-Token-AsChar.code 1 true generics.I-Stream.Cuts
+      generics.I-Stream.slice_bytes 1 18446744073709551615 (generics.I-Stream.bytes known.args.input.old)
+      known.parse_next.result (generics.I-Stream.bytes known.args.input.new)
+      (rw (tw.2, tw.1.0, tw.1.1) at known.parse_next.ensures.value.0)
+
+pub ascii-space0-returns {𝓁} : ascii-space0-returns-goal {𝓁}
+ascii-space0-returns generics known =
+    let tw = known.take_while.ensures.value in
+    takes-lower generics.I-Stream.Front generics.I-Token-AsChar.code 2 true generics.I-Stream.Cuts
+      generics.I-Stream.slice_bytes 0 18446744073709551615 (generics.I-Stream.bytes known.args.input.old)
+      known.parse_next.result (generics.I-Stream.bytes known.args.input.new)
+      (rw (tw.2, tw.1.0, tw.1.1) at known.parse_next.ensures.value.0)
+
+pub ascii-multispace0-returns {𝓁} : ascii-multispace0-returns-goal {𝓁}
+ascii-multispace0-returns generics known =
+    let tw = known.take_while.ensures.value in
+    takes-lower generics.I-Stream.Front generics.I-Token-AsChar.code 3 true generics.I-Stream.Cuts
+      generics.I-Stream.slice_bytes 0 18446744073709551615 (generics.I-Stream.bytes known.args.input.old)
+      known.parse_next.result (generics.I-Stream.bytes known.args.input.new)
+      (rw (tw.2, tw.1.0, tw.1.1) at known.parse_next.ensures.value.0)

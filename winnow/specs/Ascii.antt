@@ -1,0 +1,81 @@
+-- Copyright 2026 The winnow-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What the ASCII parsers read.
+
+from Rattle.winnow.types use error-ErrMode, Backtrack, Cut
+from Rattle.winnow.specs.Meaning use IsBacktrack, IsPrefix
+from Rattle.winnow.specs.Tokens use AllSay, Lit, Spans, Stops, TakesWhile
+from std.Bool use Bool, false, true, cond, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Path use ◌≡◌
+from std.Logic use Lift, ◌⊎◌, inl, inr
+from Prim.Native.Nat use ℕ, suc, zero, ◌+◌, ◌-◌, ◌*◌, ◌<◌, ◌≤◌
+from native.Bool use leb, eqb
+from RattleGenerated.Prelude use Result, Ok, Err
+
+-- Whether a code is in a class: 0 digits, 1 letters, 2 spaces and tabs, 3 those and line breaks, 4 hex digits.
+abbrev pub is_dec : ℕ → Bool
+is_dec c = leb 48 c && leb c 57
+
+abbrev pub is_alpha : ℕ → Bool
+is_alpha c = (leb 65 c && leb c 90) || (leb 97 c && leb c 122)
+
+abbrev pub is_space : ℕ → Bool
+is_space c = eqb c 32 || eqb c 9
+
+abbrev pub is_multispace : ℕ → Bool
+is_multispace c = eqb c 32 || eqb c 9 || eqb c 13 || eqb c 10
+
+abbrev pub is_hex : ℕ → Bool
+is_hex c = is_dec c || (leb 65 c && leb c 70) || (leb 97 c && leb c 102)
+
+abbrev pub in_class : ℕ → ℕ → Bool
+in_class k c =
+    cond (eqb k 0) (is_dec c) (cond (eqb k 1) (is_alpha c) (cond (eqb k 2) (is_space c)
+      (cond (eqb k 3) (is_multispace c) (is_hex c))))
+
+-- What a class says of a token.
+abbrev pub InClass {ℓ} : {T : Type 0} → (T → ℕ) → ℕ → T → Bool → Type ℓ
+InClass code k t b = Lift {0, ℓ} (b ≡ in_class k (code t))
+
+-- What `line_ending` gives: `"\n"`, or else `"\r\n"`.
+abbrev pub LineEnd : {X E : Type 0} → (List ℕ → ℕ → Type 0) → (X → List ℕ) → List ℕ → Result X (error-ErrMode E)
+    → List ℕ → Type 0
+LineEnd {E = E} Cuts sb bs (Ok x) after =
+    Lit {E = E} Cuts sb [ 10 ] bs (Ok x) after
+    ⊎ (¬ (IsPrefix [ 10 ] bs × Cuts bs 1) × Lit {E = E} Cuts sb [ 13, 10 ] bs (Ok x) after)
+LineEnd Cuts sb bs (Err e) after = ¬ (IsPrefix [ 10 ] bs × Cuts bs 1) × Lit Cuts sb [ 13, 10 ] bs (Err e) after
+
+-- A fact about a class holds at the lowest level, too.
+mod _ {T : Type 0} (F : List ℕ → T → List ℕ → Type 0) (code : T → ℕ) (k : ℕ) (want : Bool) where
+  pub all-lower {ℓ} : (ts : List T) → AllSay {ℓ} (InClass {ℓ} code) k want ts → AllSay {0} (InClass {0} code) k want ts
+  all-lower [] _ = tt
+  all-lower (t ∷ ts) h = (record { lower = h.0.lower }, all-lower ts h.1)
+
+  pub stops-lower {ℓ} : (left : ℕ) (bs : List ℕ) → Stops {ℓ} F (InClass {ℓ} code) k want left bs
+      → Stops {0} F (InClass {0} code) k want left bs
+  stops-lower left bs h = elim h [
+    | inl a ↦ inl (record { lower = a.lower })
+    | inr b ↦ inr (elim b [
+        | inl c ↦ inl (record { lower = c.lower })
+        | inr d ↦ inr (d.0, d.1, record { lower = d.2.lower }, record { lower = d.3.lower })
+        ])
+    ]
+
+  pub spans-lower {ℓ} : (most : ℕ) (bs : List ℕ) (count : ℕ) (rest : List ℕ)
+      → Spans {ℓ} F (InClass {ℓ} code) k want most bs count rest → Spans {0} F (InClass {0} code) k want most bs count rest
+  spans-lower most bs count rest h =
+      (h.0, record { lower = h.1.lower }, all-lower h.0 h.2, stops-lower (most - count) rest h.3)
+
+  pub takes-lower {ℓ} : {X E : Type 0} (Cuts : List ℕ → ℕ → Type 0) (sb : X → List ℕ) (least most : ℕ) (bs : List ℕ)
+      (r : Result X (error-ErrMode E)) (after : List ℕ)
+      → TakesWhile {ℓ} F Cuts sb (InClass {ℓ} code) k want least most bs r after
+      → TakesWhile {0} F Cuts sb (InClass {0} code) k want least most bs r after
+  takes-lower Cuts sb least most bs (Ok x) after h =
+      (h.0, h.1, spans-lower most bs h.0 h.1 h.2, record { lower = h.3.lower })
+  takes-lower Cuts sb least most bs (Err e) after h =
+      (record { lower = h.0.lower }, elim h.1 [
+        | inl a ↦ inl (record { lower = a.lower })
+        | inr b ↦ inr (b.0, b.1, spans-lower most bs b.0 b.1 b.2, record { lower = b.3.lower })
+        ])

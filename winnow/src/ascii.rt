@@ -1,0 +1,439 @@
+// Copyright 2026 The winnow-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Parsers of ASCII text: digits, letters, spaces, line endings and numbers.
+
+use core::marker::Model;
+
+ghost { from native.List use drop, length, take };
+
+use crate::error::{ErrMode, ParserError};
+use crate::parser::Parser;
+use crate::stream::Stream;
+use crate::token::{literal_next, take_while, ContainsToken};
+
+/// A token that has a character code: a byte or a `char`.
+pub trait AsChar: Copy + Drop {
+    /// Its code.
+    ghost code: { Self → ℕ } = { λ _. 0 };
+
+    /// Its code.
+    fn as_code(self) -> u32
+        ensures { result ≡ code self };
+}
+
+impl AsChar for u8 {
+    ghost code = { λ b. b };
+
+    fn as_code(self) -> u32 {
+        self as u32
+    }
+}
+
+impl AsChar for char {
+    ghost code = { λ c. c };
+
+    fn as_code(self) -> u32 {
+        self as u32
+    }
+}
+
+/// A class of ASCII characters: 0 for digits, 1 for letters, 2 for spaces and tabs, 3 for those and line breaks,
+/// 4 for hex digits.
+#[derive(Clone, Copy, Drop)]
+pub struct Class {
+    kind: u8,
+}
+
+impl Model for Class {
+    ghost Value = { ℕ };
+    ghost Class = { λ kind. kind };
+}
+
+impl<T: AsChar> ContainsToken<T> for Class {
+    ghost says = { specs.InClass T-AsChar.code };
+
+    fn contains_token(&self, token: T) -> bool {
+        let c = token.as_code();
+        if self.kind == 0 {
+            48 <= c && c <= 57
+        } else if self.kind == 1 {
+            (65 <= c && c <= 90) || (97 <= c && c <= 122)
+        } else if self.kind == 2 {
+            c == 32 || c == 9
+        } else if self.kind == 3 {
+            c == 32 || c == 9 || c == 13 || c == 10
+        } else {
+            (48 <= c && c <= 57) || (65 <= c && c <= 70) || (97 <= c && c <= 102)
+        }
+    }
+}
+
+/// One or more ASCII digits.
+pub fn digit1<I: Stream, E: ParserError<I>>(input: &mut I) -> Result<I::Slice, ErrMode<E>>
+where
+    I::Token: AsChar,
+    ensures {
+        specs.TakesWhile {0} I-Stream.Front I-Stream.Cuts I-Stream.slice_bytes (specs.InClass I-Token-AsChar.code) 0 true
+          1 18446744073709551615 (I-Stream.bytes input.old) result (I-Stream.bytes input.new)
+    }
+{
+    take_while(1.., Class { kind: 0 }).parse_next(input)
+}
+
+/// One or more ASCII letters.
+pub fn alpha1<I: Stream, E: ParserError<I>>(input: &mut I) -> Result<I::Slice, ErrMode<E>>
+where
+    I::Token: AsChar,
+    ensures {
+        specs.TakesWhile {0} I-Stream.Front I-Stream.Cuts I-Stream.slice_bytes (specs.InClass I-Token-AsChar.code) 1 true
+          1 18446744073709551615 (I-Stream.bytes input.old) result (I-Stream.bytes input.new)
+    }
+{
+    take_while(1.., Class { kind: 1 }).parse_next(input)
+}
+
+/// Any spaces and tabs.
+pub fn space0<I: Stream, E: ParserError<I>>(input: &mut I) -> Result<I::Slice, ErrMode<E>>
+where
+    I::Token: AsChar,
+    ensures {
+        specs.TakesWhile {0} I-Stream.Front I-Stream.Cuts I-Stream.slice_bytes (specs.InClass I-Token-AsChar.code) 2 true
+          0 18446744073709551615 (I-Stream.bytes input.old) result (I-Stream.bytes input.new)
+    }
+{
+    take_while(0.., Class { kind: 2 }).parse_next(input)
+}
+
+/// Any spaces, tabs, carriage returns and line feeds.
+pub fn multispace0<I: Stream, E: ParserError<I>>(input: &mut I) -> Result<I::Slice, ErrMode<E>>
+where
+    I::Token: AsChar,
+    ensures {
+        specs.TakesWhile {0} I-Stream.Front I-Stream.Cuts I-Stream.slice_bytes (specs.InClass I-Token-AsChar.code) 3 true
+          0 18446744073709551615 (I-Stream.bytes input.old) result (I-Stream.bytes input.new)
+    }
+{
+    take_while(0.., Class { kind: 3 }).parse_next(input)
+}
+
+/// `"\n"` or `"\r\n"`.
+pub fn line_ending<I: Stream, E: ParserError<I>>(input: &mut I) -> Result<I::Slice, ErrMode<E>>
+    ensures {
+        specs.LineEnd I-Stream.Cuts I-Stream.slice_bytes (I-Stream.bytes input.old) result (I-Stream.bytes input.new)
+    }
+{
+    let lf: &[u8] = b"\n";
+    let crlf: &[u8] = b"\r\n";
+    match literal_next::<I, E>(lf, input) {
+        Ok(s) => Ok(s),
+        Err(e) => {
+            drop(e);
+            literal_next::<I, E>(crlf, input)
+        }
+    }
+}
+
+/// An unsigned integer that the number parsers can give.
+pub trait Uint: Copy + Drop {
+    /// Its value.
+    ghost value: { Self → ℕ } = { λ _. 0 };
+    /// The largest value.
+    ghost largest: { ℕ } = { 0 };
+    /// How many hex digits it holds.
+    ghost nibbles: { ℕ } = { 0 };
+
+    /// Zero.
+    fn zero() -> Self
+        ensures { value result ≡ 0 };
+
+    /// How many hex digits it holds: `largest` is one less than 16 to that power.
+    fn hex_digits() -> usize
+        ensures { (result ≡ nibbles) × (largest + 1 ≡ 16 ^ nibbles) };
+
+    /// `self * base + digit`, unless that is more than `largest`.
+    fn push(self, base: u8, digit: u8) -> Option<Self>
+        ensures {
+            specs.Pushed value largest result (value self * base + digit)
+        };
+}
+
+macro_rules! uint {
+    ($($T:ident, $largest:literal, $nibbles:literal;)*) => {$(
+        impl Uint for $T {
+            ghost value = { λ x. x };
+            ghost largest = { $largest };
+            ghost nibbles = { $nibbles };
+
+            fn zero() -> $T {
+                0
+            }
+
+            fn hex_digits() -> usize {
+                $nibbles
+            }
+
+            fn push(self, base: u8, digit: u8) -> Option<$T> {
+                match self.checked_mul(base as $T) {
+                    Some(scaled) => scaled.checked_add(digit as $T),
+                    None => None,
+                }
+            }
+        }
+    )*};
+}
+
+uint! {
+    u8, 255, 2;
+    u16, 65535, 4;
+    u32, 4294967295, 8;
+    u64, 18446744073709551615, 16;
+    u128, 340282366920938463463374607431768211455, 32;
+    usize, 18446744073709551615, 16;
+}
+
+/// Whether `b` is a digit: a hex digit if `hex`, a decimal one if not.
+fn is_digit(b: u8, hex: bool) -> bool
+    ensures { result ≡ specs.digit_test hex b }
+{
+    if hex {
+        (48 <= b && b <= 57) || (65 <= b && b <= 70) || (97 <= b && b <= 102)
+    } else {
+        48 <= b && b <= 57
+    }
+}
+
+/// The value of the digit `b`.
+fn digit_value(b: u8, hex: bool) -> u8
+    ensures { result ≡ specs.digit_of hex b }
+{
+    if !hex || b <= 57 {
+        if b >= 48 { b - 48 } else { 0 }
+    } else if b <= 70 {
+        b - 55
+    } else if b >= 87 {
+        b - 87
+    } else {
+        0
+    }
+}
+
+/// How many digits the input has from `from` on.
+fn run_len<I: Stream>(input: &I, from: usize, hex: bool) -> usize
+    ensures {
+        (take result (drop from (I-Stream.bytes input.now)) ≡ specs.run_of (specs.digit_test hex) (drop from (I-Stream.bytes input.now)))
+          × (result ≤ length (drop from (I-Stream.bytes input.now)))
+    }
+{
+    let len = input.eof_offset();
+    let left = if from <= len { len - from } else { 0 };
+    let mut count: usize = 0;
+    'run: while count < left {
+        let b = match input.byte_at(from + count) {
+            Some(b) => b,
+            None => break,
+        };
+        if !is_digit(b, hex) {
+            break;
+        }
+        count += 1;
+    }
+    count
+}
+
+/// The value of `count` bytes of the input from `from` on as digits, unless it is more than `O` holds.
+fn fold_digits<I: Stream, O: Uint>(input: &I, from: usize, count: usize, hex: bool) -> Option<O>
+    ensures {
+        specs.Pushed O-Uint.value O-Uint.largest result
+          (specs.digits_from (specs.digit_of hex) (specs.base_of hex) 0 (take count (drop from (I-Stream.bytes input.now))))
+    }
+{
+    let base: u8 = if hex { 16 } else { 10 };
+    let len = input.eof_offset();
+    let left = if from <= len { len - from } else { 0 };
+    let mut value = O::zero();
+    let mut i: usize = 0;
+    'fold: while i < count && i < left {
+        let b = match input.byte_at(from + i) {
+            Some(b) => b,
+            None => break,
+        };
+        value = match value.push(base, digit_value(b, hex)) {
+            Some(v) => v,
+            None => return None,
+        };
+        i += 1;
+    }
+    Some(value)
+}
+
+/// A decimal number with no sign: `0`, or a digit from 1 to 9 and any digits after it. It backtracks, leaving the
+/// input as it was, if there is none or if the number doesn't fit in `O`.
+pub fn dec_uint<I: Stream, O: Uint, E: ParserError<I>>(input: &mut I) -> Result<O, ErrMode<E>>
+    ensures {
+        specs.DecUint I-Stream.Cuts O-Uint.value O-Uint.largest (I-Stream.bytes input.old) result (I-Stream.bytes input.new)
+    }
+{
+    let first = match input.byte_at(0) {
+        Some(b) => b,
+        None => return Err(ErrMode::Backtrack(E::from_input(input))),
+    };
+    let count = if first == 48 {
+        1
+    } else if 49 <= first && first <= 57 {
+        run_len(input, 0, false)
+    } else {
+        return Err(ErrMode::Backtrack(E::from_input(input)));
+    };
+    let value = match fold_digits::<I, O>(input, 0, count, false) {
+        Some(v) => v,
+        None => return Err(ErrMode::Backtrack(E::from_input(input))),
+    };
+    if !input.is_cut(count) {
+        return Err(ErrMode::Backtrack(E::from_input(input)));
+    }
+    let digits = input.next_slice(count);
+    drop(digits);
+    Ok(value)
+}
+
+/// A hex number: one or more hex digits, either case. It backtracks, leaving the input as it was, if there is none or
+/// if there are more digits than `O` holds, leading zeros included.
+pub fn hex_uint<I: Stream, O: Uint, E: ParserError<I>>(input: &mut I) -> Result<O, ErrMode<E>>
+    ensures {
+        specs.HexUint I-Stream.Cuts O-Uint.value O-Uint.nibbles (I-Stream.bytes input.old) result (I-Stream.bytes input.new)
+    }
+{
+    let count = run_len(input, 0, true);
+    let most = O::hex_digits();
+    if count == 0 || count > most || !input.is_cut(count) {
+        return Err(ErrMode::Backtrack(E::from_input(input)));
+    }
+    let value = match fold_digits::<I, O>(input, 0, count, true) {
+        Some(v) => v,
+        None => return Err(ErrMode::Backtrack(E::from_input(input))),
+    };
+    let digits = input.next_slice(count);
+    drop(digits);
+    Ok(value)
+}
+
+/// A signed integer that `dec_int` can give.
+pub trait Int: Copy + Drop {
+    /// Its value.
+    ghost value: { Self → ℤ } = { λ _. pos 0 };
+    /// The largest value.
+    ghost most: { ℕ } = { 0 };
+    /// The size of the least value, which is below zero.
+    ghost least: { ℕ } = { 0 };
+
+    /// The largest value, and the size of the least.
+    fn limits() -> (u128, u128)
+        ensures { (result.0 ≡ most) × (result.1 ≡ least) };
+
+    /// The number of size `magnitude`, below zero if `negative`, unless it doesn't fit.
+    fn from_magnitude(magnitude: u128, negative: bool) -> Option<Self>
+        ensures { specs.FromMagnitude value most least negative magnitude result };
+}
+
+macro_rules! int {
+    ($($T:ident, $most:literal, $least:literal;)*) => {$(
+        impl Int for $T {
+            ghost value = { λ x. x };
+            ghost most = { $most };
+            ghost least = { $least };
+
+            fn limits() -> (u128, u128) {
+                ($most, $least)
+            }
+
+            fn from_magnitude(magnitude: u128, negative: bool) -> Option<$T> {
+                if negative {
+                    if magnitude <= $least { Some((0 - (magnitude as i128)) as $T) } else { None }
+                } else if magnitude <= $most {
+                    Some(magnitude as $T)
+                } else {
+                    None
+                }
+            }
+        }
+    )*};
+}
+
+int! {
+    i8, 127, 128;
+    i16, 32767, 32768;
+    i32, 2147483647, 2147483648;
+    i64, 9223372036854775807, 9223372036854775808;
+    isize, 9223372036854775807, 9223372036854775808;
+}
+
+impl Int for i128 {
+    ghost value = { λ x. x };
+    ghost most = { 170141183460469231731687303715884105727 };
+    ghost least = { 170141183460469231731687303715884105728 };
+
+    fn limits() -> (u128, u128) {
+        (170141183460469231731687303715884105727, 170141183460469231731687303715884105728)
+    }
+
+    fn from_magnitude(magnitude: u128, negative: bool) -> Option<i128> {
+        if negative {
+            if magnitude < 170141183460469231731687303715884105728 {
+                Some(0 - (magnitude as i128))
+            } else if magnitude == 170141183460469231731687303715884105728 {
+                Some(i128::MIN)
+            } else {
+                None
+            }
+        } else if magnitude <= 170141183460469231731687303715884105727 {
+            Some(magnitude as i128)
+        } else {
+            None
+        }
+    }
+}
+
+/// A decimal number with a sign: `+` or `-` or none, then a digit from 1 to 9 and any digits after it; or `0`
+/// alone, with no sign. It backtracks, leaving the input as it was, if there is none or if the number doesn't fit in
+/// `O`.
+pub fn dec_int<I: Stream, O: Int, E: ParserError<I>>(input: &mut I) -> Result<O, ErrMode<E>>
+    ensures {
+        specs.DecInt I-Stream.Cuts O-Int.value O-Int.most O-Int.least (I-Stream.bytes input.old) result (I-Stream.bytes input.new)
+    }
+{
+    let first = match input.byte_at(0) {
+        Some(b) => b,
+        None => return Err(ErrMode::Backtrack(E::from_input(input))),
+    };
+    let len = input.eof_offset();
+    let limits = O::limits();
+    drop(limits);
+    let sign: usize = if first == 43 || first == 45 { 1 } else { 0 };
+    let negative = first == 45;
+    let lead = match input.byte_at(sign) {
+        Some(b) => 49 <= b && b <= 57,
+        None => false,
+    };
+    let (from, count) = if lead {
+        (sign, run_len(input, sign, false))
+    } else if first == 48 {
+        (0, 1)
+    } else {
+        return Err(ErrMode::Backtrack(E::from_input(input)));
+    };
+    let magnitude = match fold_digits::<I, u128>(input, from, count, false) {
+        Some(m) => m,
+        None => return Err(ErrMode::Backtrack(E::from_input(input))),
+    };
+    let value = match O::from_magnitude(magnitude, negative && lead) {
+        Some(v) => v,
+        None => return Err(ErrMode::Backtrack(E::from_input(input))),
+    };
+    if !input.is_cut(from + count) {
+        return Err(ErrMode::Backtrack(E::from_input(input)));
+    }
+    let digits = input.next_slice(from + count);
+    drop(digits);
+    Ok(value)
+}

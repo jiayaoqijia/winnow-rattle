@@ -1,0 +1,117 @@
+// Copyright 2026 The winnow-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The trait of every parser.
+
+use core::marker::Unconditional;
+
+use crate::error::{ErrMode, ParseError, ParserError};
+use crate::impls::{Map, Take, TryMap, Valued, Verify, Void};
+use crate::stream::Stream;
+
+ghost { from RattleOwnership.References use MutValue };
+
+/// A parser of `I` into `O`, which fails with an `ErrMode<E>`.
+pub trait Parser<level l, I, O, E> logic l {
+    /// How a call relates the parser and the input before it to its result and the parser and the input after it.
+    ghost runs: { Self → MutValue I → Result O (types.error-ErrMode E) → Self → Type l } = { λ _ _ _ _. Unit {l} };
+
+    /// Takes what it parses off the front of `input`.
+    fn parse_next(&mut self, input: &mut I) -> Result<O, ErrMode<E>>
+        ensures { runs self.old input result self.new };
+
+    /// Maps the output by `map`.
+    final fn map<G, O2>(self, map: G) -> Map<Self, G, O>
+    where
+        Self: Drop,
+        G: FnMut(O) -> O2 + Unconditional + Drop,
+        ensures { result ≡ (self, map) }
+    {
+        Map::new(self, map)
+    }
+
+    /// Gives a clone of `value` for each output.
+    final fn value<O2: Clone + Drop>(self, value: O2) -> Valued<Self, O, O2>
+    where
+        Self: Drop,
+        ensures { result ≡ (self, value) }
+    {
+        Valued::new(self, value)
+    }
+
+    /// Gives `()` for each output.
+    final fn void(self) -> Void<Self, O>
+    where
+        Self: Drop,
+        ensures { result ≡ self }
+    {
+        Void::new(self)
+    }
+
+    /// Maps the output by `map`, and backtracks from where the parser began if `map` gives an `Err`.
+    final fn try_map<G, O2, E2>(self, map: G) -> TryMap<Self, G, O, E2>
+    where
+        Self: Drop,
+        G: FnMut(O) -> Result<O2, E2> + Unconditional + Drop,
+        ensures { result ≡ (self, map) }
+    {
+        TryMap::new(self, map)
+    }
+
+    /// Keeps the output if `filter` passes it, and backtracks from where the parser began if not.
+    final fn verify<G>(self, filter: G) -> Verify<Self, G>
+    where
+        Self: Drop,
+        G: FnMut(&O) -> bool + Unconditional + Drop,
+        ensures { result ≡ (self, filter) }
+    {
+        Verify::new(self, filter)
+    }
+
+    /// Gives the slice of the input that the parser read, in place of its output.
+    final fn take(self) -> Take<Self, O>
+    where
+        Self: Drop,
+        ensures { result ≡ self }
+    {
+        Take::new(self)
+    }
+
+    /// Parses all of `input`: the output, or where the parser stopped and its error. It is an error, too, if the
+    /// parser leaves some input.
+    final fn parse(&mut self, input: I) -> Result<O, ParseError<E>>
+    where
+        I: Stream,
+        O: Drop,
+        E: ParserError<I>,
+        ensures {
+            specs.Parses I-Stream.bytes Self-Parser.runs (λ x. x.0) (λ x. x.1) self.old input result self.new
+        }
+    {
+        let mut rest = input;
+        let got = self.parse_next(&mut rest);
+        let before = input.eof_offset();
+        let after = rest.eof_offset();
+        let offset = if after <= before { before - after } else { 0 };
+        match got {
+            Ok(o) => {
+                if after == 0 {
+                    Ok(o)
+                } else {
+                    drop(o);
+                    Err(ParseError::new(offset, E::from_input(&rest)))
+                }
+            }
+            Err(e) => Err(ParseError::new(offset, e.into_inner())),
+        }
+    }
+}
+
+/// A function or closure is a parser. It may have no precondition.
+impl<I, O, E, F: FnMut(&mut I) -> Result<O, ErrMode<E>> + Unconditional> Parser<I, O, E> for F {
+    ghost runs = { F-FnMut.post };
+
+    fn parse_next(&mut self, input: &mut I) -> Result<O, ErrMode<E>> {
+        self(input)
+    }
+}

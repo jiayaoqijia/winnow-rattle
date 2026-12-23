@@ -1,0 +1,401 @@
+// Copyright 2026 The winnow-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Parsers of tokens and slices.
+
+use core::marker::{Model, Unconditional};
+use core::ops::RangeInclusive;
+
+use crate::error::{ErrMode, ParserError};
+use crate::parser::Parser;
+use crate::stream::{Range, Stream};
+
+/// The first token, or a `Backtrack` on empty input, which it leaves.
+pub fn any<I: Stream, E: ParserError<I>>(input: &mut I) -> Result<I::Token, ErrMode<E>>
+    ensures { specs.Any I-Stream.Front (I-Stream.bytes input.old) result (I-Stream.bytes input.new) }
+{
+    let start = *input;
+    match input.next_token() {
+        Some(t) => Ok(t),
+        None => {
+            *input = start;
+            Err(ErrMode::Backtrack(E::from_input(input)))
+        }
+    }
+}
+
+/// A set of tokens, as `one_of` and `take_while` take: a token, a range of them, a test, or a tuple of sets.
+pub trait ContainsToken<level l, T> logic l {
+    /// What `contains_token` says of a token.
+    ghost says: { Self → T → Bool → Type l } = { λ _ _ _. Unit {l} };
+
+    /// Whether the token is in the set.
+    fn contains_token(&self, token: T) -> bool
+        ensures { says self.now token result };
+}
+
+impl ContainsToken<char> for char {
+    ghost says = { specs.Exactly (λ c t. eqb c t) };
+
+    fn contains_token(&self, token: char) -> bool {
+        *self == token
+    }
+}
+
+impl ContainsToken<u8> for u8 {
+    ghost says = { specs.Exactly (λ c t. eqb c t) };
+
+    fn contains_token(&self, token: u8) -> bool {
+        *self == token
+    }
+}
+
+impl ContainsToken<char> for RangeInclusive<char> {
+    ghost says = { specs.Exactly (λ r t. leb r.start t && leb t r.end) };
+
+    fn contains_token(&self, token: char) -> bool {
+        *self.start() <= token && token <= *self.end()
+    }
+}
+
+impl ContainsToken<u8> for RangeInclusive<u8> {
+    ghost says = { specs.Exactly (λ r t. leb r.start t && leb t r.end) };
+
+    fn contains_token(&self, token: u8) -> bool {
+        *self.start() <= token && token <= *self.end()
+    }
+}
+
+/// A test is a set: of the tokens that it gives `true` for.
+impl<T, F: Fn(T) -> bool + Unconditional> ContainsToken<T> for F {
+    ghost says = { F-Fn.post };
+
+    fn contains_token(&self, token: T) -> bool {
+        self(token)
+    }
+}
+
+/// Two sets are a set: of the tokens of either.
+impl<T: Copy, A: ContainsToken<T>, B: ContainsToken<T>> ContainsToken<T> for (A, B) {
+    ghost says = { specs.EitherSays A-ContainsToken.says B-ContainsToken.says };
+
+    fn contains_token(&self, token: T) -> bool {
+        self.0.contains_token(token) || self.1.contains_token(token)
+    }
+}
+
+/// What `one_of` and `none_of` make.
+#[derive(Drop)]
+pub struct OneOf<S> {
+    set: S,
+    want: bool,
+}
+
+impl<S> Model for OneOf<S> {
+    ghost Value = { S × Bool };
+    ghost OneOf = { λ set want. (set, want) };
+}
+
+/// One token of the set.
+pub fn one_of<S: Drop>(set: S) -> OneOf<S>
+    ensures { result ≡ (set, true) }
+{
+    OneOf { set, want: true }
+}
+
+/// One token that is not in the set.
+pub fn none_of<S: Drop>(set: S) -> OneOf<S>
+    ensures { result ≡ (set, false) }
+{
+    OneOf { set, want: false }
+}
+
+impl<I: Stream, E: ParserError<I>, S: ContainsToken<I::Token> + Drop> Parser<I, I::Token, E> for OneOf<S>
+where
+    I::Token: Copy + Drop,
+{
+    ghost runs = { specs.Pure I-Stream.bytes (λ p. specs.OneOf I-Stream.Front S-ContainsToken.says p.0 p.1) };
+
+    fn parse_next(&mut self, input: &mut I) -> Result<I::Token, ErrMode<E>> {
+        let start = *input;
+        match input.next_token() {
+            Some(t) => {
+                if self.set.contains_token(t) == self.want {
+                    return Ok(t);
+                }
+                *input = start;
+                Err(ErrMode::Backtrack(E::from_input(input)))
+            }
+            None => {
+                *input = start;
+                Err(ErrMode::Backtrack(E::from_input(input)))
+            }
+        }
+    }
+}
+
+/// A literal, as `literal` takes: a `&str` or a `&[u8]`.
+pub trait LiteralBytes: Copy + Drop {
+    /// Its bytes.
+    ghost lit_bytes: { Self → List ℕ } = { λ _. [] };
+
+    /// Its bytes.
+    fn literal_bytes(&self) -> &[u8]
+        ensures { result.now ≡ lit_bytes self.now };
+}
+
+impl<'s> LiteralBytes for &'s str {
+    ghost lit_bytes = { λ s. s.now };
+
+    fn literal_bytes(&self) -> &[u8] {
+        self.as_bytes()
+    }
+}
+
+impl<'s> LiteralBytes for &'s [u8] {
+    ghost lit_bytes = { λ s. s.now };
+
+    fn literal_bytes(&self) -> &[u8] {
+        *self
+    }
+}
+
+/// What `literal` makes.
+#[derive(Drop)]
+pub struct Literal<L> {
+    literal: L,
+}
+
+impl<L> Model for Literal<L> {
+    ghost Value = { L };
+    ghost Literal = { λ literal. literal };
+}
+
+/// The literal at the front of the input, as a slice of the input.
+pub fn literal<L: LiteralBytes>(literal: L) -> Literal<L>
+    ensures { result ≡ literal }
+{
+    Literal { literal }
+}
+
+/// The parser of the literal `bytes`.
+pub(crate) fn literal_next<I: Stream, E: ParserError<I>>(bytes: &[u8], input: &mut I) -> Result<I::Slice, ErrMode<E>>
+    ensures {
+        specs.Lit I-Stream.Cuts I-Stream.slice_bytes bytes.now (I-Stream.bytes input.old) result (I-Stream.bytes input.new)
+    }
+{
+    if input.starts_with_bytes(bytes) && input.is_cut(bytes.len()) {
+        Ok(input.next_slice(bytes.len()))
+    } else {
+        Err(ErrMode::Backtrack(E::from_input(input)))
+    }
+}
+
+impl<I: Stream, E: ParserError<I>, L: LiteralBytes> Parser<I, I::Slice, E> for Literal<L> {
+    ghost runs = { specs.Plain I-Stream.bytes (λ l. specs.Lit I-Stream.Cuts I-Stream.slice_bytes (L-LiteralBytes.lit_bytes l)) };
+
+    fn parse_next(&mut self, input: &mut I) -> Result<I::Slice, ErrMode<E>> {
+        literal_next(self.literal.literal_bytes(), input)
+    }
+}
+
+/// A `&str` is the parser of itself.
+impl<'s, I: Stream, E: ParserError<I>> Parser<I, I::Slice, E> for &'s str {
+    ghost runs = { specs.Plain I-Stream.bytes (λ l. specs.Lit I-Stream.Cuts I-Stream.slice_bytes l.now) };
+
+    fn parse_next(&mut self, input: &mut I) -> Result<I::Slice, ErrMode<E>> {
+        literal_next(self.as_bytes(), input)
+    }
+}
+
+/// A `&[u8]` is the parser of itself.
+impl<'s, I: Stream, E: ParserError<I>> Parser<I, I::Slice, E> for &'s [u8] {
+    ghost runs = { specs.Plain I-Stream.bytes (λ l. specs.Lit I-Stream.Cuts I-Stream.slice_bytes l.now) };
+
+    fn parse_next(&mut self, input: &mut I) -> Result<I::Slice, ErrMode<E>> {
+        literal_next(*self, input)
+    }
+}
+
+/// A `char` is the parser of itself, on input whose tokens are characters.
+impl<I: Stream<Token = char>, E: ParserError<I>> Parser<I, char, E> for char {
+    ghost runs = { specs.Pure I-Stream.bytes (λ c. specs.OneOf I-Stream.Front (specs.Exactly (λ c t. eqb c t)) c true) };
+
+    fn parse_next(&mut self, input: &mut I) -> Result<char, ErrMode<E>> {
+        one_of(*self).parse_next(input)
+    }
+}
+
+/// A `u8` is the parser of itself, on input whose tokens are bytes.
+impl<I: Stream<Token = u8>, E: ParserError<I>> Parser<I, u8, E> for u8 {
+    ghost runs = { specs.Pure I-Stream.bytes (λ c. specs.OneOf I-Stream.Front (specs.Exactly (λ c t. eqb c t)) c true) };
+
+    fn parse_next(&mut self, input: &mut I) -> Result<u8, ErrMode<E>> {
+        one_of(*self).parse_next(input)
+    }
+}
+
+/// All of the input that is left.
+pub fn rest<I: Stream, E: ParserError<I>>(input: &mut I) -> Result<I::Slice, ErrMode<E>>
+    ensures { specs.Rest I-Stream.slice_bytes (I-Stream.bytes input.old) result (I-Stream.bytes input.new) }
+{
+    Ok(input.finish())
+}
+
+/// What `take_while` and `take_till` make.
+#[derive(Drop)]
+pub struct TakeWhile<S> {
+    least: usize,
+    most: usize,
+    set: S,
+    want: bool,
+}
+
+impl<S> Model for TakeWhile<S> {
+    ghost Value = { ℕ × ℕ × S × Bool };
+    ghost TakeWhile = { λ least most set want. (least, most, set, want) };
+}
+
+/// The longest run of tokens of the set, of at least `occurrences.start` and at most `occurrences.end` tokens.
+pub fn take_while<R: Into<Range>, S: Drop>(occurrences: R, set: S) -> TakeWhile<S>
+    ensures { (range : _) × R-Into.into_gives occurrences range × (result ≡ (range.start, range.end, set, true)) }
+{
+    let range = occurrences.into();
+    TakeWhile { least: range.start, most: range.end, set, want: true }
+}
+
+/// The longest run of tokens not in the set, of at least `occurrences.start` and at most `occurrences.end` tokens.
+pub fn take_till<R: Into<Range>, S: Drop>(occurrences: R, set: S) -> TakeWhile<S>
+    ensures { (range : _) × R-Into.into_gives occurrences range × (result ≡ (range.start, range.end, set, false)) }
+{
+    let range = occurrences.into();
+    TakeWhile { least: range.start, most: range.end, set, want: false }
+}
+
+impl<I: Stream, E: ParserError<I>, S: ContainsToken<I::Token> + Drop> Parser<I, I::Slice, E> for TakeWhile<S>
+where
+    I::Token: Copy + Drop,
+{
+    ghost runs = {
+        specs.Pure I-Stream.bytes
+          (λ p. specs.TakesWhile I-Stream.Front I-Stream.Cuts I-Stream.slice_bytes S-ContainsToken.says p.2 p.3 p.0 p.1)
+    };
+
+    fn parse_next(&mut self, input: &mut I) -> Result<I::Slice, ErrMode<E>> {
+        if self.most < self.least {
+            return Err(ErrMode::Cut(E::from_input(input)));
+        }
+        let start = *input;
+        let mut count = 0;
+        'scan: loop {
+            if count == self.most {
+                break 'scan;
+            }
+            let before = *input;
+            match input.next_token() {
+                None => break 'scan,
+                Some(t) => {
+                    if self.set.contains_token(t) != self.want {
+                        *input = before;
+                        break 'scan;
+                    }
+                    count += 1;
+                }
+            }
+        }
+        let end = *input;
+        prove! { specs.Spans I-Stream.Front S-ContainsToken.says self.old.2 self.old.3 self.old.1 (I-Stream.bytes start) count (I-Stream.bytes end) };
+        let offset = start.eof_offset() - end.eof_offset();
+        *input = start;
+        if count < self.least || !input.is_cut(offset) {
+            return Err(ErrMode::Backtrack(E::from_input(input)));
+        }
+        Ok(input.next_slice(offset))
+    }
+}
+
+/// The set of every token, as `take` uses.
+#[derive(Clone, Copy, Drop)]
+pub struct Every {}
+
+impl<T: Drop> ContainsToken<T> for Every {
+    ghost says = { specs.Exactly (λ _ _. true) };
+
+    fn contains_token(&self, _token: T) -> bool {
+        true
+    }
+}
+
+/// The next `count` tokens.
+pub fn take(count: usize) -> TakeWhile<Every>
+    ensures { (result.0 ≡ count) × (result.1 ≡ count) × (result.3 ≡ true) }
+{
+    TakeWhile { least: count, most: count, set: Every {}, want: true }
+}
+
+/// What `take_until` makes.
+#[derive(Drop)]
+pub struct TakeUntil<L> {
+    least: usize,
+    most: usize,
+    literal: L,
+}
+
+impl<L> Model for TakeUntil<L> {
+    ghost Value = { ℕ × ℕ × L };
+    ghost TakeUntil = { λ least most literal. (least, most, literal) };
+}
+
+/// The tokens before the first place where the literal starts, if there are at least `occurrences.start` and at most
+/// `occurrences.end` of them. The literal stays in the input.
+pub fn take_until<R: Into<Range>, L: LiteralBytes>(occurrences: R, literal: L) -> TakeUntil<L>
+    ensures { (range : _) × R-Into.into_gives occurrences range × (result ≡ (range.start, range.end, literal)) }
+{
+    let range = occurrences.into();
+    TakeUntil { least: range.start, most: range.end, literal }
+}
+
+impl<I: Stream, E: ParserError<I>, L: LiteralBytes> Parser<I, I::Slice, E> for TakeUntil<L>
+where
+    I::Token: Drop,
+{
+    ghost runs = {
+        specs.Plain I-Stream.bytes
+          (λ p. specs.TakesUntil I-Stream.Front I-Stream.Cuts I-Stream.slice_bytes (L-LiteralBytes.lit_bytes p.2) p.0 p.1)
+    };
+
+    fn parse_next(&mut self, input: &mut I) -> Result<I::Slice, ErrMode<E>> {
+        if self.most < self.least {
+            return Err(ErrMode::Cut(E::from_input(input)));
+        }
+        let bytes = self.literal.literal_bytes();
+        let most = self.most;
+        let start = *input;
+        let mut count = 0;
+        'walk: loop {
+            if input.starts_with_bytes(bytes) {
+                break 'walk;
+            }
+            let here = *input;
+            prove! { ¬ specs.IsPrefix bytes.now (I-Stream.bytes here) };
+            if count == most {
+                *input = start;
+                return Err(ErrMode::Backtrack(E::from_input(input)));
+            }
+            match input.next_token() {
+                None => {
+                    *input = start;
+                    return Err(ErrMode::Backtrack(E::from_input(input)));
+                }
+                Some(_) => count += 1,
+            }
+        }
+        let end = *input;
+        let offset = start.eof_offset() - end.eof_offset();
+        *input = start;
+        if count < self.least || !input.is_cut(offset) {
+            return Err(ErrMode::Backtrack(E::from_input(input)));
+        }
+        Ok(input.next_slice(offset))
+    }
+}

@@ -1,0 +1,15 @@
+{
+  "name": "winnow-rattle",
+  "owner": {
+    "name": "jiayaoqijia",
+    "url": "https://github.com/jiayaoqijia"
+  },
+  "description": "Use winnow-rattle, the parser combinators of the Rust crate winnow with proofs for Rattle: take_while, literal, one_of, digit1, dec_uint, dec_int, hex_uint, alt, opt, repeat, separated, delimited, preceded, separated_pair, cut_err, map, verify and parse, each proved to give what its parts' meanings make of it, and laws to prove what a parser accepts.",
+  "plugins": [
+    {
+      "name": "winnow-rattle",
+      "source": "./",
+      "description": "Use winnow-rattle, the parser combinators of the Rust crate winnow with proofs for Rattle: take_while, literal, one_of, digit1, dec_uint, dec_int, hex_uint, alt, opt, repeat, separated, delimited, preceded, separated_pair, cut_err, map, verify and parse, each proved to give what its parts' meanings make of it, and laws to prove what a parser accepts."
+    }
+  ]
+}

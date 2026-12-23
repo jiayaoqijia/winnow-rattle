@@ -1,0 +1,208 @@
+-- Copyright 2026 The winnow-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What the combinators do, from what their parts do. A part's meaning `R p input r q` says that the part `p`, on the
+-- input `input` (before and after), gives `r` and becomes `q`.
+
+from Rattle.winnow.types use error-ErrMode, Backtrack, Cut
+from Rattle.winnow.specs.Meaning use IsBacktrack, IsCut
+from RattleOwnership.References use MutValue
+from std.Bool use Bool, false, true
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+from std.Logic use Lift, ◌⊎◌, ◌≢◌
+from Prim.Native.Nat use ℕ, suc, zero, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from native.List use length
+from RattleGenerated.Prelude use Result, Ok, Err
+
+-- An input before and after.
+abbrev pub mv : {I : Type 0} → I → I → MutValue I
+mv a b = record { old = a; new = b }
+
+-- A part that gives `O`.
+abbrev pub Runs {ℓ} : Type 0 → Type 0 → Type 0 → Type 0 → Type (ℓ + 1)
+Runs P I O E = P → MutValue I → Result O (error-ErrMode E) → P → Type ℓ
+
+-- After an error that isn't a `Backtrack`, the result is that error; after a `Backtrack`, some `Backtrack`.
+abbrev pub Passes : {O E : Type 0} → Result O (error-ErrMode E) → Result O (error-ErrMode E) → Type 0
+Passes (Ok o) r = r ≡ Ok o
+Passes (Err (Backtrack _)) r = IsBacktrack r
+Passes (Err (Cut e)) r = r ≡ Err (Cut e)
+
+-- Two parts, one after the other, give `o1` and `o2`.
+abbrev pub Both {ℓ} : {I P1 P2 O1 O2 E : Type 0} → Runs {ℓ} P1 I O1 E → Runs {ℓ} P2 I O2 E → P1 × P2 → MutValue I → O1
+    → O2 → P1 × P2 → Type ℓ
+Both {I = I} R1 R2 p input o1 o2 q = (mid : I) × R1 p.0 (mv input.old mid) (Ok o1) q.0 × R2 p.1 (mv mid input.new) (Ok o2) q.1
+
+-- Two parts, one after the other, fail with `e`: the first, or the second after the first succeeds.
+abbrev pub Fails {ℓ} : {I P1 P2 O1 O2 E : Type 0} → Runs {ℓ} P1 I O1 E → Runs {ℓ} P2 I O2 E → P1 × P2 → MutValue I
+    → error-ErrMode E → P1 × P2 → Type ℓ
+Fails {I = I} R1 R2 p input e q =
+    (R1 p.0 input (Err e) q.0 × Lift {0, ℓ} (q.1 ≡ p.1))
+    ⊎ ((mid : I) × (o1 : _) × R1 p.0 (mv input.old mid) (Ok o1) q.0 × R2 p.1 (mv mid input.new) (Err e) q.1)
+
+-- A pair of parsers: one after the other, giving both outputs.
+abbrev pub Seq2 {ℓ} : {I P1 P2 O1 O2 E : Type 0} → Runs {ℓ} P1 I O1 E → Runs {ℓ} P2 I O2 E
+    → Runs {ℓ} (P1 × P2) I (O1 × O2) E
+Seq2 R1 R2 p input (Ok o) q = Both R1 R2 p input o.0 o.1 q
+Seq2 R1 R2 p input (Err e) q = Fails R1 R2 p input e q
+
+abbrev pub nest3 : {A B C E : Type 0} → Result (A × B × C) E → Result (A × (B × C)) E
+nest3 (Ok o) = Ok (o.0, (o.1, o.2))
+nest3 (Err e) = Err e
+
+-- Three parsers, one after the other.
+abbrev pub Seq3 {ℓ} : {I P1 P2 P3 O1 O2 O3 E : Type 0} → Runs {ℓ} P1 I O1 E → Runs {ℓ} P2 I O2 E → Runs {ℓ} P3 I O3 E
+    → Runs {ℓ} (P1 × P2 × P3) I (O1 × O2 × O3) E
+Seq3 R1 R2 R3 p input r q =
+    Seq2 R1 (Seq2 R2 R3) (p.0, (p.1, p.2)) input (nest3 r) (q.0, (q.1, q.2))
+
+-- A result of three as a result of one and two.
+-- `preceded`: the output of the second.
+abbrev pub Preceded {ℓ} : {I P1 P2 O1 O2 E : Type 0} → Runs {ℓ} P1 I O1 E → Runs {ℓ} P2 I O2 E → Runs {ℓ} (P1 × P2) I O2 E
+Preceded R1 R2 p input (Ok o) q = (o1 : _) × Both R1 R2 p input o1 o q
+Preceded R1 R2 p input (Err e) q = Fails R1 R2 p input e q
+
+-- `terminated`: the output of the first.
+abbrev pub Terminated {ℓ} : {I P1 P2 O1 O2 E : Type 0} → Runs {ℓ} P1 I O1 E → Runs {ℓ} P2 I O2 E
+    → Runs {ℓ} (P1 × P2) I O1 E
+Terminated R1 R2 p input (Ok o) q = (o2 : _) × Both R1 R2 p input o o2 q
+Terminated R1 R2 p input (Err e) q = Fails R1 R2 p input e q
+
+-- `delimited`: the output of the middle one.
+abbrev pub Delimited {ℓ} : {I P1 P2 P3 O1 O2 O3 E : Type 0} → Runs {ℓ} P1 I O1 E → Runs {ℓ} P2 I O2 E
+    → Runs {ℓ} P3 I O3 E → Runs {ℓ} (P1 × P2 × P3) I O2 E
+Delimited R1 R2 R3 p input r q = Preceded R1 (Terminated R2 R3) (p.0, (p.1, p.2)) input r (q.0, (q.1, q.2))
+
+-- `separated_pair`: the outputs of the first and the last.
+abbrev pub SeparatedPair {ℓ} : {I P1 P2 P3 O1 O2 O3 E : Type 0} → Runs {ℓ} P1 I O1 E → Runs {ℓ} P2 I O2 E
+    → Runs {ℓ} P3 I O3 E → Runs {ℓ} (P1 × P2 × P3) I (O1 × O3) E
+SeparatedPair R1 R2 R3 p input r q = Seq2 R1 (Preceded R2 R3) (p.0, (p.1, p.2)) input r (q.0, (q.1, q.2))
+
+-- `alt` of two: the first, unless it backtracks; then the second, from the same input.
+abbrev pub Alt2 {ℓ} : {I P1 P2 O E : Type 0} → Runs {ℓ} P1 I O E → Runs {ℓ} P2 I O E → Runs {ℓ} (P1 × P2) I O E
+Alt2 {I = I} {O = O} {E = E} R1 R2 p input r q =
+    (R1 p.0 input r q.0 × Lift {0, ℓ} (¬ IsBacktrack r × (q.1 ≡ p.1)))
+    ⊎ ((mid : I) × (r1 : Result O (error-ErrMode E)) × R1 p.0 (mv input.old mid) r1 q.0 × Lift {0, ℓ} (IsBacktrack r1)
+      × (r2 : Result O (error-ErrMode E)) × R2 p.1 input r2 q.1 × Lift {0, ℓ} (Passes r2 r))
+
+-- `alt` of three: the first that doesn't backtrack.
+abbrev pub Alt3 {ℓ} : {I P1 P2 P3 O E : Type 0} → Runs {ℓ} P1 I O E → Runs {ℓ} P2 I O E → Runs {ℓ} P3 I O E
+    → Runs {ℓ} (P1 × P2 × P3) I O E
+Alt3 R1 R2 R3 p input r q = Alt2 R1 (Alt2 R2 R3) (p.0, (p.1, p.2)) input r (q.0, (q.1, q.2))
+
+-- `alt` of four.
+abbrev pub Alt4 {ℓ} : {I P1 P2 P3 P4 O E : Type 0} → Runs {ℓ} P1 I O E → Runs {ℓ} P2 I O E → Runs {ℓ} P3 I O E
+    → Runs {ℓ} P4 I O E → Runs {ℓ} (P1 × P2 × P3 × P4) I O E
+Alt4 R1 R2 R3 R4 p input r q = Alt2 R1 (Alt3 R2 R3 R4) (p.0, (p.1, p.2, p.3)) input r (q.0, (q.1, q.2, q.3))
+
+-- `opt`: `Some` output of the part, or `None` with the input left alone if the part backtracks.
+abbrev pub Opt {ℓ} : {I P O E : Type 0} → Runs {ℓ} P I O E → Runs {ℓ} P I (Option O) E
+Opt R p input (Ok (some o)) q = R p input (Ok o) q
+Opt {I = I} {O = O} {E = E} R p input (Ok none) q =
+    (mid : I) × (r1 : Result O (error-ErrMode E)) × R p (mv input.old mid) r1 q
+    × Lift {0, ℓ} (IsBacktrack r1 × (input.new ≡ input.old))
+Opt {O = O} R p input (Err e) q = R p input (Err e) q × Lift {0, ℓ} (IsCut {O = O} (Err e))
+
+-- `peek`: what the part gives, with the input left alone.
+abbrev pub Peek {ℓ} : {I P O E : Type 0} → Runs {ℓ} P I O E → Runs {ℓ} P I O E
+Peek {I = I} R p input r q = (mid : I) × R p (mv input.old mid) r q × Lift {0, ℓ} (input.new ≡ input.old)
+
+abbrev pub Negates : {O E : Type 0} → Result O (error-ErrMode E) → Result Unit (error-ErrMode E) → Type 0
+Negates (Ok _) r = IsBacktrack r
+Negates (Err (Backtrack _)) r = r ≡ Ok tt
+Negates (Err (Cut e)) r = r ≡ Err (Cut e)
+
+-- `not`: a `Backtrack` if the part succeeds, `()` if it backtracks, and its `Cut`; the input is left alone.
+abbrev pub Not {ℓ} : {I P O E : Type 0} → Runs {ℓ} P I O E → Runs {ℓ} P I Unit E
+Not {I = I} {O = O} {E = E} R p input r q =
+    (mid : I) × (r1 : Result O (error-ErrMode E)) × R p (mv input.old mid) r1 q
+    × Lift {0, ℓ} ((input.new ≡ input.old) × Negates r1 r)
+
+abbrev pub Cuts : {O E : Type 0} → Result O (error-ErrMode E) → Result O (error-ErrMode E) → Type 0
+Cuts (Ok o) r = r ≡ Ok o
+Cuts (Err (Backtrack e)) r = r ≡ Err (Cut e)
+Cuts (Err (Cut e)) r = r ≡ Err (Cut e)
+
+-- `cut_err`: a `Backtrack` of the part becomes a `Cut`.
+abbrev pub CutErr {ℓ} : {I P O E : Type 0} → Runs {ℓ} P I O E → Runs {ℓ} P I O E
+CutErr {O = O} {E = E} R p input r q =
+    (r1 : Result O (error-ErrMode E)) × R p input r1 q × Lift {0, ℓ} (Cuts r1 r)
+
+-- What `eof` gives: the empty slice at the end of the input, or a `Backtrack` before it.
+abbrev pub Eof : {X E : Type 0} → (X → List ℕ) → List ℕ → Result X (error-ErrMode E) → List ℕ → Type 0
+Eof sb bs (Ok x) after = (bs ≡ []) × (sb x ≡ []) × (after ≡ bs)
+Eof {X = X} sb bs (Err e) after = (bs ≢ []) × IsBacktrack {O = X} (Err e) × (after ≡ bs)
+
+-- The part runs once for each of `os`, from `i` to `j`, each time with progress, and becomes `q`.
+abbrev pub Rounds {ℓ} : {I P O E : Type 0} → (I → List ℕ) → Runs {ℓ} P I O E → P → I → List O → I → P → Type ℓ
+Rounds bytes R p i [] j q = Lift {0, ℓ} ((j ≡ i) × (q ≡ p))
+Rounds {I = I} {P = P} bytes R p i (o ∷ os) j q =
+    (mid : I) × (p2 : P) × R p (mv i mid) (Ok o) p2 × Lift {0, ℓ} (length (bytes mid) ≢ length (bytes i))
+    × Rounds bytes R p2 mid os j q
+
+-- What `repeat` gives, for `least..=most` rounds, with what the accumulator `c` holds of the outputs.
+abbrev pub Repeats {ℓ} : {I P O C E : Type 0} → (I → List ℕ) → Runs {ℓ} P I O E → (C → List O → Type ℓ)
+    → Runs {ℓ} (ℕ × ℕ × P) I C E
+Repeats {I = I} {P = P} {O = O} {E = E} bytes R holds p input (Ok c) q =
+    (os : List O) × (j : I) × (p2 : P) × Rounds bytes R p.2 input.old os j p2 × holds c os
+    × Lift {0, ℓ} ((q.0 ≡ p.0) × (q.1 ≡ p.1) × (p.0 ≤ length os) × (length os ≤ p.1) × (input.new ≡ j))
+    × (Lift {0, ℓ} ((length os ≡ p.1) × (q.2 ≡ p2))
+      ⊎ ((mid : I) × (r1 : Result O (error-ErrMode E)) × R p2 (mv j mid) r1 q.2
+        × Lift {0, ℓ} ((length os < p.1) × IsBacktrack r1)))
+Repeats {I = I} {P = P} {O = O} {C = C} bytes R holds p input (Err e) q =
+    Lift {0, ℓ} ((q.0 ≡ p.0) × (q.1 ≡ p.1))
+    × (Lift {0, ℓ} ((p.1 < p.0) × IsCut {O = C} (Err e) × (input.new ≡ input.old) × (q.2 ≡ p.2))
+      ⊎ ((os : List O) × (j : I) × (p2 : P) × Rounds bytes R p.2 input.old os j p2
+        × Lift {0, ℓ} ((p.0 ≤ p.1) × (length os < p.1))
+        × (((o : O) × R p2 (mv j input.new) (Ok o) q.2
+            × Lift {0, ℓ} ((length (bytes input.new) ≡ length (bytes j)) × IsCut {O = C} (Err e)))
+          ⊎ (R p2 (mv j input.new) (Err e) q.2
+            × Lift {0, ℓ} (IsCut {O = O} (Err e) ⊎ (IsBacktrack {O = O} (Err e) × (length os < p.0)))))))
+
+-- Rounds of a separator, with progress, then an item: one for each of `os`, from `i` to `j`; the item parser becomes
+-- `q` and the separator `t`.
+abbrev pub SepRounds {ℓ} : {I P S O O2 E : Type 0} → (I → List ℕ) → Runs {ℓ} P I O E → Runs {ℓ} S I O2 E → P → S → I
+    → List O → I → P → S → Type ℓ
+SepRounds bytes R Sr p s i [] j q t = Lift {0, ℓ} ((j ≡ i) × (q ≡ p) × (t ≡ s))
+SepRounds {I = I} {P = P} {S = S} {O2 = O2} bytes R Sr p s i (o ∷ os) j q t =
+    (m1 : I) × (o2 : O2) × (s2 : S) × Sr s (mv i m1) (Ok o2) s2 × Lift {0, ℓ} (length (bytes m1) ≢ length (bytes i))
+    × (m2 : I) × (p2 : P) × R p (mv m1 m2) (Ok o) p2 × SepRounds bytes R Sr p2 s2 m2 os j q t
+
+-- What `separated` gives, for `least..=most` items with separators between them.
+abbrev pub Separates {ℓ} : {I P S O O2 C E : Type 0} → (I → List ℕ) → Runs {ℓ} P I O E → Runs {ℓ} S I O2 E
+    → (C → List O → Type ℓ) → Runs {ℓ} (ℕ × ℕ × P × S) I C E
+Separates {I = I} {P = P} {S = S} {O = O} {O2 = O2} {E = E} bytes R Sr holds p input (Ok c) q =
+    Lift {0, ℓ} ((q.0 ≡ p.0) × (q.1 ≡ p.1))
+    × ((Lift {0, ℓ} ((p.1 ≡ 0) × (p.0 ≡ 0) × (input.new ≡ input.old) × (q.2 ≡ p.2) × (q.3 ≡ p.3)) × holds c [])
+      ⊎ (((mid : I) × (r1 : Result O (error-ErrMode E)) × R p.2 (mv input.old mid) r1 q.2
+          × Lift {0, ℓ} (IsBacktrack r1 × (p.0 ≡ 0) × (0 < p.1) × (input.new ≡ input.old) × (q.3 ≡ p.3)) × holds c [])
+        ⊎ ((o : O) × (m : I) × (p1 : P) × R p.2 (mv input.old m) (Ok o) p1
+          × (os : List O) × (j : I) × (p2 : P) × (s2 : S) × SepRounds bytes R Sr p1 p.3 m os j p2 s2 × holds c (o ∷ os)
+          × Lift {0, ℓ} ((p.0 ≤ suc (length os)) × (suc (length os) ≤ p.1) × (input.new ≡ j))
+          × (Lift {0, ℓ} ((suc (length os) ≡ p.1) × (q.2 ≡ p2) × (q.3 ≡ s2))
+            ⊎ (((mid : I) × (r : Result O2 (error-ErrMode E)) × Sr s2 (mv j mid) r q.3
+                × Lift {0, ℓ} (IsBacktrack r × (q.2 ≡ p2) × (suc (length os) < p.1)))
+              ⊎ ((m1 : I) × (o2 : O2) × Sr s2 (mv j m1) (Ok o2) q.3
+                × Lift {0, ℓ} (length (bytes m1) ≢ length (bytes j))
+                × (mid : I) × (r : Result O (error-ErrMode E)) × R p2 (mv m1 mid) r q.2
+                × Lift {0, ℓ} (IsBacktrack r × (suc (length os) < p.1))))))))
+Separates {I = I} {P = P} {S = S} {O = O} {O2 = O2} {C = C} bytes R Sr holds p input (Err e) q =
+    Lift {0, ℓ} ((q.0 ≡ p.0) × (q.1 ≡ p.1))
+    × (Lift {0, ℓ} ((p.1 < p.0) × IsCut {O = C} (Err e) × (input.new ≡ input.old) × (q.2 ≡ p.2) × (q.3 ≡ p.3))
+      ⊎ ((R p.2 input (Err e) q.2
+          × Lift {0, ℓ} ((q.3 ≡ p.3) × (p.0 ≤ p.1) × (0 < p.1)
+            × (IsCut {O = O} (Err e) ⊎ (IsBacktrack {O = O} (Err e) × (0 < p.0)))))
+        ⊎ ((o : O) × (m : I) × (p1 : P) × R p.2 (mv input.old m) (Ok o) p1
+          × (os : List O) × (j : I) × (p2 : P) × (s2 : S) × SepRounds bytes R Sr p1 p.3 m os j p2 s2
+          × Lift {0, ℓ} ((p.0 ≤ p.1) × (suc (length os) < p.1))
+          × ((Sr s2 (mv j input.new) (Err e) q.3
+              × Lift {0, ℓ} ((q.2 ≡ p2)
+                × (IsCut {O = O2} (Err e) ⊎ (IsBacktrack {O = O2} (Err e) × (suc (length os) < p.0)))))
+            ⊎ (((o2 : O2) × Sr s2 (mv j input.new) (Ok o2) q.3
+                × Lift {0, ℓ} ((q.2 ≡ p2) × (length (bytes input.new) ≡ length (bytes j)) × IsCut {O = C} (Err e)))
+              ⊎ ((m1 : I) × (o2 : O2) × Sr s2 (mv j m1) (Ok o2) q.3
+                × Lift {0, ℓ} (length (bytes m1) ≢ length (bytes j))
+                × R p2 (mv m1 input.new) (Err e) q.2
+                × Lift {0, ℓ} (IsCut {O = O} (Err e) ⊎ (IsBacktrack {O = O} (Err e) × (suc (length os) < p.0)))))))))

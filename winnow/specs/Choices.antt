@@ -1,0 +1,71 @@
+-- Copyright 2026 The winnow-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The two ways that `alt` can end, as lemmas for the proofs of its impls.
+
+from Rattle.winnow.types use error-ErrMode, Backtrack, Cut
+from Rattle.winnow.specs.Meaning use IsBacktrack, cut
+from Rattle.winnow.specs.Combinators use Alt2, Cuts, Passes, Rounds, Runs, SepRounds, mv
+from RattleOwnership.References use MutValue
+from std.Path use refl, subst, ◌≡◌
+from std.List use List, [], ◌∷◌, ◌++◌
+from Prim.Native.Nat use ℕ
+from native.List use length
+from std.Logic use Lift, inl, inr, ◌≢◌
+from RattleGenerated.Prelude use Result, Ok, Err
+
+-- The first alternative doesn't backtrack.
+pub alt-first {ℓ} : {I P1 P2 O E : Type 0} (R1 : Runs {ℓ} P1 I O E) (R2 : Runs {ℓ} P2 I O E) (p : P1 × P2)
+    (input : MutValue I) (r : Result O (error-ErrMode E)) (q0 : P1) → R1 p.0 input r q0 → ¬ IsBacktrack r
+    → Alt2 R1 R2 p input r (q0, p.1)
+alt-first R1 R2 p input r q0 h nb = inl (h, record { lower = (nb, refl) })
+
+-- The first backtracks, and the second gives `r2`.
+pub alt-second {ℓ} : {I P1 P2 O E : Type 0} (R1 : Runs {ℓ} P1 I O E) (R2 : Runs {ℓ} P2 I O E) (p : P1 × P2)
+    (input : MutValue I) (mid : I) (r1 r2 r : Result O (error-ErrMode E)) (q0 : P1) (q1 : P2)
+    → R1 p.0 (mv input.old mid) r1 q0 → IsBacktrack r1 → R2 p.1 input r2 q1 → Passes r2 r → Alt2 R1 R2 p input r (q0, q1)
+alt-second R1 R2 p input mid r1 r2 r q0 q1 h1 b1 h2 pass =
+    inr (mid, r1, h1, record { lower = b1 }, r2, h2, record { lower = pass })
+
+-- A result that isn't a `Backtrack` passes as itself.
+pub passes-same : {O E : Type 0} (r : Result O (error-ErrMode E)) → ¬ IsBacktrack r → Passes r r
+passes-same (Ok o) _ = refl
+passes-same (Err (Backtrack e)) nb = absurd (nb tt)
+passes-same (Err (Cut e)) _ = refl
+
+-- Every result passes as itself.
+pub passes-refl : {O E : Type 0} (r : Result O (error-ErrMode E)) → Passes r r
+passes-refl (Ok o) = refl
+passes-refl (Err (Backtrack e)) = tt
+passes-refl (Err (Cut e)) = refl
+
+-- `cut_err` makes an error a `Cut`.
+pub cuts-cut : {O E : Type 0} (e : error-ErrMode E) → Cuts {O = O} (Err e) (Err (cut e))
+cuts-cut (Backtrack e) = refl
+cuts-cut (Cut e) = refl
+
+-- One more round at the end of a run of rounds.
+pub rounds-snoc {ℓ} : {I P O E : Type 0} (bytes : I → List ℕ) (R : Runs {ℓ} P I O E) (p : P) (i : I) (os : List O)
+    (j : I) (q : P) (k : I) (o : O) (q2 : P) → Rounds bytes R p i os j q → R q (mv j k) (Ok o) q2
+    → length (bytes k) ≢ length (bytes j) → Rounds bytes R p i (os ++ [ o ]) k q2
+rounds-snoc bytes R p i [] j q k o q2 start h prog =
+    let at : R p (mv i k) (Ok o) q2 =
+      subst (λ s. R s (mv i k) (Ok o) q2) start.lower.1
+        (subst (λ s. R q (mv s k) (Ok o) q2) start.lower.0 h) in
+    (k, q2, at, record { lower = subst (λ s. length (bytes k) ≢ length (bytes s)) start.lower.0 prog },
+     record { lower = (refl, refl) })
+rounds-snoc bytes R p i (u ∷ us) j q k o q2 r h prog =
+    (r.0, r.1, r.2, r.3, rounds-snoc bytes R r.1 r.0 us j q k o q2 r.4 h prog)
+
+-- One more separator and item at the end of a run of them.
+pub sep-snoc {ℓ} : {I P S O O2 E : Type 0} (bytes : I → List ℕ) (R : Runs {ℓ} P I O E) (Sr : Runs {ℓ} S I O2 E) (p : P)
+    (s : S) (i : I) (os : List O) (j : I) (q : P) (t : S) (m1 : I) (o2 : O2) (t2 : S) (m2 : I) (o : O) (q2 : P)
+    → SepRounds bytes R Sr p s i os j q t → Sr t (mv j m1) (Ok o2) t2 → length (bytes m1) ≢ length (bytes j)
+    → R q (mv m1 m2) (Ok o) q2 → SepRounds bytes R Sr p s i (os ++ [ o ]) m2 q2 t2
+sep-snoc bytes R Sr p s i [] j q t m1 o2 t2 m2 o q2 start sh prog rh =
+    let sat : Sr s (mv i m1) (Ok o2) t2 =
+      subst (λ x. Sr x (mv i m1) (Ok o2) t2) start.lower.2 (subst (λ x. Sr t (mv x m1) (Ok o2) t2) start.lower.0 sh) in
+    (m1, o2, t2, sat, record { lower = subst (λ x. length (bytes m1) ≢ length (bytes x)) start.lower.0 prog },
+     m2, q2, subst (λ x. R x (mv m1 m2) (Ok o) q2) start.lower.1 rh, record { lower = (refl, refl, refl) })
+sep-snoc bytes R Sr p s i (u ∷ us) j q t m1 o2 t2 m2 o q2 r sh prog rh =
+    (r.0, r.1, r.2, r.3, r.4, r.5, r.6, r.7, sep-snoc bytes R Sr r.6 r.2 r.5 us j q t m1 o2 t2 m2 o q2 r.8 sh prog rh)

@@ -1,0 +1,93 @@
+-- Copyright 2026 The winnow-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What the parsers of tokens do, on the bytes of the input. `Front bs t rest` says that `bs` starts with the token
+-- `t` and goes on with `rest`, and `Cuts bs n` that the input may be cut after `n` bytes: any `n` up to the length for
+-- `&[u8]`, and a boundary of characters for `&str`.
+
+from Rattle.winnow.types use error-ErrMode, Backtrack, Cut
+from Rattle.winnow.specs.Meaning use IsBacktrack, IsCut, IsPrefix
+from std.Bool use Bool, false, true, not, ◌||◌, cond
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Option use Option, none, some
+from std.Path use ◌≡◌
+from std.Logic use Lift, ◌⊎◌
+from Prim.Native.Nat use ℕ, suc, zero, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from native.List use drop, length, take
+from RattleGenerated.Prelude use Result, Ok, Err
+
+-- The tokens `ts` are at the front of `bs`, and `rest` follows them.
+abbrev pub Reads : {T : Type 0} → (List ℕ → T → List ℕ → Type 0) → List ℕ → List T → List ℕ → Type 0
+Reads F bs [] rest = rest ≡ bs
+Reads F bs (t ∷ ts) rest = (mid : List ℕ) × F bs t mid × Reads F mid ts rest
+
+-- The set says `want` of each token.
+abbrev pub AllSay {ℓ} : {S T : Type 0} → (S → T → Bool → Type ℓ) → S → Bool → List T → Type ℓ
+AllSay _ _ _ [] = Unit {ℓ}
+AllSay says s want (t ∷ ts) = says s t want × AllSay says s want ts
+
+-- A run of tokens stops here: none may be left to take, the input has ended, or the next token is one the set
+-- doesn't say `want` of.
+abbrev pub Stops {ℓ} : {S T : Type 0} → (List ℕ → T → List ℕ → Type 0) → (S → T → Bool → Type ℓ) → S → Bool
+    → ℕ → List ℕ → Type ℓ
+Stops F says s want left bs =
+    Lift {0, ℓ} (left ≡ 0) ⊎ (Lift {0, ℓ} (bs ≡ []) ⊎ ((t : _) × (mid : List ℕ) × Lift {0, ℓ} (F bs t mid) × says s t (not want)))
+
+-- The longest run of at most `most` tokens that the set says `want` of: `count` of them, then `rest`.
+abbrev pub Spans {ℓ} : {S T : Type 0} → (List ℕ → T → List ℕ → Type 0) → (S → T → Bool → Type ℓ) → S → Bool
+    → ℕ → List ℕ → ℕ → List ℕ → Type ℓ
+Spans F says s want most bs count rest =
+    (ts : List _) × Lift {0, ℓ} (Reads F bs ts rest × (length ts ≡ count) × (count ≤ most))
+    × AllSay says s want ts × Stops F says s want (most - count) rest
+
+-- What `take_while` (`want` true) and `take_till` (`want` false) give for `least..=most` tokens.
+abbrev pub TakesWhile {ℓ} : {S T X E : Type 0} → (List ℕ → T → List ℕ → Type 0) → (List ℕ → ℕ → Type 0) → (X → List ℕ)
+    → (S → T → Bool → Type ℓ) → S → Bool → ℕ → ℕ → List ℕ → Result X (error-ErrMode E) → List ℕ → Type ℓ
+TakesWhile F Cuts sb says s want least most bs (Ok x) after =
+    (count : ℕ) × (rest : List ℕ) × Spans F says s want most bs count rest
+    × Lift {0, ℓ} ((least ≤ most) × (least ≤ count) × Cuts bs (length bs - length rest)
+        × (sb x ≡ take (length bs - length rest) bs) × (after ≡ drop (length bs - length rest) bs))
+TakesWhile {X = X} F Cuts sb says s want least most bs (Err e) after =
+    Lift {0, ℓ} (after ≡ bs) × (Lift {0, ℓ} ((most < least) × IsCut {O = X} (Err e)) ⊎ ((count : ℕ) × (rest : List ℕ)
+      × Spans F says s want most bs count rest
+      × Lift {0, ℓ} (IsBacktrack {O = X} (Err e) × (least ≤ most) × ((count < least) ⊎ ¬ Cuts bs (length bs - length rest)))))
+
+-- What `one_of` (`want` true) and `none_of` (`want` false) give.
+abbrev pub OneOf {ℓ} : {S T E : Type 0} → (List ℕ → T → List ℕ → Type 0) → (S → T → Bool → Type ℓ) → S → Bool
+    → List ℕ → Result T (error-ErrMode E) → List ℕ → Type ℓ
+OneOf F says s want bs (Ok t) after = Lift {0, ℓ} (F bs t after) × says s t want
+OneOf {T = T} F says s want bs (Err e) after =
+    Lift {0, ℓ} (IsBacktrack {O = T} (Err e) × (after ≡ bs))
+    × (Lift {0, ℓ} (bs ≡ []) ⊎ ((t : T) × (mid : List ℕ) × Lift {0, ℓ} (F bs t mid) × says s t (not want)))
+
+-- What `literal` gives: the bytes of the literal, if the input starts with them and may be cut after them.
+abbrev pub Lit : {X E : Type 0} → (List ℕ → ℕ → Type 0) → (X → List ℕ) → List ℕ → List ℕ
+    → Result X (error-ErrMode E) → List ℕ → Type 0
+Lit Cuts sb literal bs (Ok x) after =
+    IsPrefix literal bs × Cuts bs (length literal) × (sb x ≡ literal) × (after ≡ drop (length literal) bs)
+Lit {X = X} Cuts sb literal bs (Err e) after =
+    IsBacktrack {O = X} (Err e) × ¬ (IsPrefix literal bs × Cuts bs (length literal)) × (after ≡ bs)
+
+-- What `rest` gives: all of the input.
+abbrev pub Rest : {X E : Type 0} → (X → List ℕ) → List ℕ → Result X (error-ErrMode E) → List ℕ → Type 0
+Rest sb bs (Ok x) after = (sb x ≡ bs) × (after ≡ [])
+Rest sb bs (Err e) after = ⊥
+
+-- The tokens `ts` are at the front of `bs`, `rest` follows them, and the literal starts at none of the places before
+-- `rest`.
+abbrev pub Misses : {T : Type 0} → (List ℕ → T → List ℕ → Type 0) → List ℕ → List ℕ → List T → List ℕ → Type 0
+Misses F literal bs [] rest = rest ≡ bs
+Misses F literal bs (t ∷ ts) rest = ¬ IsPrefix literal bs × ((mid : List ℕ) × F bs t mid × Misses F literal mid ts rest)
+
+-- What `take_until` gives for `least..=most` tokens before the literal.
+abbrev pub TakesUntil : {T X E : Type 0} → (List ℕ → T → List ℕ → Type 0) → (List ℕ → ℕ → Type 0) → (X → List ℕ)
+    → List ℕ → ℕ → ℕ → List ℕ → Result X (error-ErrMode E) → List ℕ → Type 0
+TakesUntil F Cuts sb literal least most bs (Ok x) after =
+    (ts : List _) × (rest : List ℕ) × Misses F literal bs ts rest × IsPrefix literal rest
+    × (least ≤ length ts) × (length ts ≤ most) × Cuts bs (length bs - length rest)
+    × (sb x ≡ take (length bs - length rest) bs) × (after ≡ drop (length bs - length rest) bs)
+TakesUntil {X = X} F Cuts sb literal least most bs (Err e) after =
+    (after ≡ bs) × (((most < least) × IsCut {O = X} (Err e)) ⊎ ((ts : List _) × (rest : List ℕ)
+      × Misses F literal bs ts rest × IsBacktrack {O = X} (Err e) × (least ≤ most) × (length ts ≤ most)
+      × ((IsPrefix literal rest × ((length ts < least) ⊎ ¬ Cuts bs (length bs - length rest)))
+        ⊎ (¬ IsPrefix literal rest × ((length ts ≡ most) ⊎ (rest ≡ []))))))

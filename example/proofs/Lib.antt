@@ -1,0 +1,49 @@
+-- Copyright 2026 The winnow-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Pairs
+
+from Rattle.example.crate.needs use pairs-returns-goal
+from Rattle.example.crate.proofs.Pairs use MAX, byte-like, digits-decide, letters-decide, pairs-accept-at, slice-eta, tw-like
+from Rattle.example.specs use is_digit, is_letter
+from Rattle.example.crate.proofs.Pairs use in_range
+from Rattle.winnow.specs use EitherSays, Exactly, OneOf, Pure, TakesWhile
+from Rattle.winnow.specs.Lemmas.Bytes use ByteCuts, ByteFront
+from Rattle.core.crate.declarations use slice-RefSlice-Value
+from native.Bool use eqb
+from RattleGenerated.Prelude use List, length, true, ℕ, ◌≡◌, ◌≤◌
+
+pub from Rattle.core.specs.Lemmas.Auto use auto as default_tactic
+
+pub pairs-returns {𝓁} : pairs-returns-goal {𝓁}
+pairs-returns known =
+    let sl = known.separated-list.ensures.value in
+    let sp = known.separated_pair-pair.ensures.value in
+    let tk = known.take_while-key.ensures.value in
+    let tv = known.take_while-value.ensures.value in
+    let a = known.new.ensures.value in
+    let b = known.new-2.ensures.value in
+    let c = known.new-3.ensures.value in
+    let at_list : known.separated-list.result
+      ≡ (1, MAX, (known.take_while-key.result, 61, known.take_while-value.result), 44) = cc (sl.2, sl.1.0, sl.1.1, sp) in
+    let at_key : known.take_while-key.result ≡ (1, MAX, (known.new.result, known.new-2.result), true) = cc (tk.2, tk.1.0, tk.1.1) in
+    let at_value : known.take_while-value.result ≡ (1, MAX, known.new-3.result, true) = cc (tv.2, tv.1.0, tv.1.1) in
+    let small : length known.args.text.now ≤ MAX = omega (known.len-size.ensures.value, known.ranges) in
+    let bytes : slice-RefSlice-Value ℕ → List ℕ = λ s. s.now in
+    let letters = EitherSays {𝓁} (Exactly in_range) (Exactly in_range) in
+    let digits = Exactly {𝓁} in_range in
+    pairs-accept-at bytes
+      (Pure {𝓁} bytes (λ p. TakesWhile ByteFront ByteCuts bytes letters p.2 p.3 p.0 p.1))
+      (Pure {𝓁} bytes (λ ch. OneOf {𝓁} ByteFront (Exactly (λ c' t. eqb c' t)) ch true))
+      (Pure {𝓁} bytes (λ p. TakesWhile ByteFront ByteCuts bytes digits p.2 p.3 p.0 p.1))
+      known.take_while-key.result known.take_while-value.result _ _ known.args.text
+      known.parse.result known.separated-list.result known.borrow-parse.new at_list known.parse.ensures.value
+      (tw-like bytes letters (known.new.result, known.new-2.result) is_letter
+        (letters-decide (known.new.result, known.new-2.result) a.0 a.1 b.0 b.1) known.take_while-key.result at_key)
+      (λ ch. byte-like bytes ch)
+      (tw-like bytes digits known.new-3.result is_digit (digits-decide known.new-3.result c.0 c.1)
+        known.take_while-value.result at_value)
+      slice-eta small

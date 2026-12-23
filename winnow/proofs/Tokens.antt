@@ -1,0 +1,93 @@
+-- Copyright 2026 The winnow-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod Tokens ⦃this_target : ThisTarget⦄ where
+
+from Rattle.winnow.crate.needs use token-impl-Parser-I-I-Slice-E-for-TakeUntil-L-parse_next-walk-preserved-goal, token-impl-Parser-I-I-Slice-E-for-TakeUntil-L-parse_next-overflow_sub-offset-goal,
+    token-impl-Parser-I-I-Slice-E-for-TakeUntil-L-parse_next-returns-then-count-most-goal, token-impl-Parser-I-I-Slice-E-for-TakeWhile-S-parse_next-scan-preserved-goal, token-impl-Parser-I-I-Slice-E-for-TakeWhile-S-parse_next-overflow_sub-offset-goal
+from Rattle.winnow.specs use IsPrefix, Misses, misses-snoc, misses-shorter, took-none, reads-snoc, all-snoc, reads-shorter, length-snoc, beq-same, says-as, took
+from RattleGenerated.Prelude use inl, inr
+from std.Path use ap, refl, subst, sym, ◌∙◌
+from std.List use [], ◌++◌, ◌∷◌
+from Prim.Native.Nat use ◌+◌, ◌≤◌
+from native.List use length
+
+pub token-impl-Parser-I-I-Slice-E-for-TakeWhile-S-parse_next-scan-preserved {𝓁} : token-impl-Parser-I-I-Slice-E-for-TakeWhile-S-parse_next-scan-preserved-goal {𝓁}
+token-impl-Parser-I-I-Slice-E-for-TakeWhile-S-parse_next-scan-preserved generics known =
+    let bytes = generics.I-Stream.bytes in
+    let F = generics.I-Stream.Front in
+    let says = generics.S-ContainsToken.says in
+    let set = known.fields_of-self.set in
+    let want = known.fields_of-self.want in
+    let inv = known.scan.invariant in
+    let t = known.in-Some.field-0 in
+    let got = known.contains_token.result in
+    let front = took F (bytes known.scan.input) known.next_token.result t (bytes known.borrow-next_token.new)
+      known.in-Some.is known.next_token.ensures.value in
+    let said = says-as says set t got want (beq-same got want known.if-contains_token-want.is)
+      known.contains_token.ensures.value in
+    (inv.0 ++ [ t ],
+     reads-snoc F (bytes known.args.input.old) inv.0 (bytes known.scan.input) t (bytes known.borrow-next_token.new)
+       inv.1 front,
+     all-snoc says set want inv.0 t inv.2 said,
+     omega (length-snoc inv.0 t, inv.3, known.count.is),
+     omega (inv.4, known.if-count-most.is, known.count.is),
+     refl)
+
+pub token-impl-Parser-I-I-Slice-E-for-TakeWhile-S-parse_next-overflow_sub-offset {𝓁} : token-impl-Parser-I-I-Slice-E-for-TakeWhile-S-parse_next-overflow_sub-offset-goal {𝓁}
+token-impl-Parser-I-I-Slice-E-for-TakeWhile-S-parse_next-overflow_sub-offset generics known =
+    let bytes = generics.I-Stream.bytes in
+    let inv = known.scan.invariant in
+    let r = reads-shorter generics.I-Stream.Front generics.I-Stream.front_shorter (bytes known.args.input.old) inv.0
+      (bytes known.scan.input) inv.1 in
+    let e1 = known.eof_offset.ensures.value in
+    let e2 = known.eof_offset-2.ensures.value in
+    elim known.after-scan.branch [
+    | inl way ↦ omega (r, e1, e2, ap (λ x. length (bytes x)) way.input-is)
+    | inr (inl way) ↦
+        let none = took-none generics.I-Stream.Front (bytes known.scan.input) way.next_token.result
+          (bytes way.borrow-next_token.new) way.in-None.is way.next_token.ensures.value in
+        omega (r, e1, e2, ap (λ x. length (bytes x)) way.input-is, ap length none.1)
+    | inr (inr way) ↦ omega (r, e1, e2, ap (λ x. length (bytes x)) way.input-is)
+    ]
+
+pub token-impl-Parser-I-I-Slice-E-for-TakeUntil-L-parse_next-walk-preserved {𝓁} : token-impl-Parser-I-I-Slice-E-for-TakeUntil-L-parse_next-walk-preserved-goal {𝓁}
+token-impl-Parser-I-I-Slice-E-for-TakeUntil-L-parse_next-walk-preserved generics known =
+    let bytes = generics.I-Stream.bytes in
+    let F = generics.I-Stream.Front in
+    let inv = known.walk.invariant in
+    let t = known.in-Some.field-0 in
+    let front = took F (bytes known.walk.input) known.next_token.result t (bytes known.borrow-next_token.new)
+      known.in-Some.is known.next_token.ensures.value in
+    (inv.0 ++ [ t ],
+     misses-snoc F known.literal_bytes-bytes.result.now (bytes known.args.input.old) inv.0 (bytes known.walk.input) t
+       (bytes known.borrow-next_token.new) inv.1 known.prove front,
+     omega (length-snoc inv.0 t, inv.2, known.count.is),
+     omega (inv.3, inv.4, known.if-count-most.is, known.count.is),
+     inv.4, inv.5, inv.6)
+
+pub token-impl-Parser-I-I-Slice-E-for-TakeUntil-L-parse_next-overflow_sub-offset {𝓁} : token-impl-Parser-I-I-Slice-E-for-TakeUntil-L-parse_next-overflow_sub-offset-goal {𝓁}
+token-impl-Parser-I-I-Slice-E-for-TakeUntil-L-parse_next-overflow_sub-offset generics known =
+    let bytes = generics.I-Stream.bytes in
+    let inv = known.walk.invariant in
+    omega (misses-shorter generics.I-Stream.Front generics.I-Stream.front_shorter known.literal_bytes-bytes.result.now
+      (bytes known.args.input.old) inv.0 (bytes known.walk.input) inv.1,
+      known.eof_offset.ensures.value, known.eof_offset-2.ensures.value)
+
+pub token-impl-Parser-I-I-Slice-E-for-TakeUntil-L-parse_next-returns-then-count-most {𝓁} : token-impl-Parser-I-I-Slice-E-for-TakeUntil-L-parse_next-returns-then-count-most-goal {𝓁}
+token-impl-Parser-I-I-Slice-E-for-TakeUntil-L-parse_next-returns-then-count-most generics known =
+    let bytes = generics.I-Stream.bytes in
+    let F = generics.I-Stream.Front in
+    let inv = known.walk.invariant in
+    let here = bytes known.walk.input in
+    let lit = generics.L-LiteralBytes.lit_bytes known.fields_of-self.literal in
+    let misses : Misses F lit (bytes known.args.input.old) inv.0 here =
+      subst (λ l. Misses F l (bytes known.args.input.old) inv.0 here) inv.6 inv.1 in
+    let miss : ¬ IsPrefix lit here = subst (λ l. ¬ IsPrefix l here) inv.6 known.prove in
+    rw (known.fields_of-self.is)
+      (record { lower =
+        ((ap bytes known.end-input,
+          inr (inv.0, here, misses, tt, known.if-most-least.is, omega (inv.2, inv.3, inv.4),
+            inr (miss, inl (omega (inv.2, inv.4, known.if-count-most.is))))),
+         known.end-self ∙ known.fields_of-self.is) })

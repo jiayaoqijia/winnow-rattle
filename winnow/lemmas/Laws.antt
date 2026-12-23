@@ -1,0 +1,305 @@
+-- Copyright 2026 The winnow-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- Laws of the combinators: `alt` takes the first part that matches, the rest of the input stays a suffix of it,
+-- `repeat` ends, and `separated` reads back the list that a printer wrote.
+
+from Rattle.winnow.types use error-ErrMode, Backtrack, Cut
+from Rattle.winnow.specs.Meaning use IsBacktrack, IsCut
+from Rattle.winnow.specs.Combinators use Alt2, Both, Fails, Repeats, Rounds, Runs, SepRounds, Separates, Seq2, mv
+from RattleOwnership.References use MutValue
+from RattleGenerated.Prelude use Result, Ok, Err
+from native.List use drop, drop-drop, length, length-append, length-drop
+from std.List use List, [], ◌∷◌, ◌++◌, append-nil
+from std.Logic use Lift, inl, inr, ◌⊎◌, ◌≢◌
+from std.Path use Path, ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from Prim.Native.Nat use ℕ, suc, zero, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+
+-- What `alt` gives is what the first part gives, when the first part matches.
+pub alt-takes-first {ℓ} : {I P1 P2 O E : Type 0} (R1 : Runs {ℓ} P1 I O E) (R2 : Runs {ℓ} P2 I O E) (p : P1 × P2) (i : I)
+    (o : O) → ((k : I) (r : Result O (error-ErrMode E)) (t : P1) → R1 p.0 (mv i k) r t → r ≡ Ok o)
+    → (j : I) (r : Result O (error-ErrMode E)) (q : P1 × P2) → Alt2 R1 R2 p (mv i j) r q → r ≡ Ok o
+alt-takes-first R1 R2 p i o first j r q alt = elim alt [
+  | inl h ↦ first j r q.0 h.0
+  | inr h ↦ absurd (subst (λ x. IsBacktrack x) (first h.0 h.1 q.0 h.2) h.3.lower)
+  ]
+
+-- The rest of the input is a suffix of it.
+abbrev pub Suffix {ℓ} : {I P O E : Type 0} → (I → List ℕ) → Runs {ℓ} P I O E → Type ℓ
+Suffix {I = I} {P = P} {O = O} {E = E} bytes R =
+    (p : P) (i : MutValue I) (r : Result O (error-ErrMode E)) (q : P) → R p i r q
+    → Lift {0, ℓ} ((n : ℕ) × (bytes i.new ≡ drop n (bytes i.old)))
+
+pub suffix-then : (l m k : List ℕ) (a b : ℕ) → m ≡ drop a l → k ≡ drop b m → (n : ℕ) × (k ≡ drop n l)
+suffix-then l m k a b e1 e2 = (a + b, e2 ∙ ap (drop b) e1 ∙ drop-drop b a l)
+
+pub suffix-seq2 {ℓ} : {I P1 P2 O1 O2 E : Type 0} (bytes : I → List ℕ) (R1 : Runs {ℓ} P1 I O1 E) (R2 : Runs {ℓ} P2 I O2 E)
+    → Suffix bytes R1 → Suffix bytes R2 → Suffix bytes (Seq2 R1 R2)
+suffix-seq2 bytes R1 R2 S1 S2 p i (Ok o) q h =
+    let a = (S1 p.0 (mv i.old h.0) (Ok o.0) q.0 h.1).lower in
+    let b = (S2 p.1 (mv h.0 i.new) (Ok o.1) q.1 h.2).lower in
+    record { lower = suffix-then (bytes i.old) (bytes h.0) (bytes i.new) a.0 b.0 a.1 b.1 }
+suffix-seq2 bytes R1 R2 S1 S2 p i (Err e) q h = elim h [
+  | inl f ↦ S1 p.0 i (Err e) q.0 f.0
+  | inr f ↦
+      let a = (S1 p.0 (mv i.old f.0) (Ok f.1) q.0 f.2).lower in
+      let b = (S2 p.1 (mv f.0 i.new) (Err e) q.1 f.3).lower in
+      record { lower = suffix-then (bytes i.old) (bytes f.0) (bytes i.new) a.0 b.0 a.1 b.1 }
+  ]
+
+pub suffix-alt2 {ℓ} : {I P1 P2 O E : Type 0} (bytes : I → List ℕ) (R1 : Runs {ℓ} P1 I O E) (R2 : Runs {ℓ} P2 I O E)
+    → Suffix bytes R1 → Suffix bytes R2 → Suffix bytes (Alt2 R1 R2)
+suffix-alt2 bytes R1 R2 S1 S2 p i r q h = elim h [
+  | inl a ↦ S1 p.0 i r q.0 a.0
+  | inr b ↦ S2 p.1 i b.4 q.1 b.5
+  ]
+
+-- A round that moves the input on reads at least one byte, so `repeat` makes at most as many rounds as there are bytes.
+pub rounds-bound {ℓ} : {I P O E : Type 0} (bytes : I → List ℕ) (R : Runs {ℓ} P I O E) → Suffix bytes R
+    → (p : P) (i : I) (os : List O) (j : I) (q : P) → Rounds bytes R p i os j q
+    → length os + length (bytes j) ≤ length (bytes i)
+rounds-bound bytes R S p i [] j q h = omega (ap (λ x. length (bytes x)) h.lower.0)
+rounds-bound bytes R S p i (o ∷ os) j q h =
+    let at = (S p (mv i h.0) (Ok o) h.1 h.2).lower in
+    let shorter : length (bytes h.0) ≡ length (bytes i) - at.0 = ap length at.1 ∙ length-drop at.0 (bytes i) in
+    let rest = rounds-bound bytes R S h.1 h.0 os j q h.4 in
+    omega (shorter, h.3.lower, rest)
+
+pub repeat-ends {ℓ} : {I P O C E : Type 0} (bytes : I → List ℕ) (R : Runs {ℓ} P I O E) (holds : C → List O → Type ℓ)
+    → Suffix bytes R → (p : ℕ × ℕ × P) (input : MutValue I) (c : C) (q : ℕ × ℕ × P)
+    → Repeats bytes R holds p input (Ok c) q
+    → (os : List O) × holds c os × Lift {0, ℓ} (length os + length (bytes input.new) ≤ length (bytes input.old))
+repeat-ends bytes R holds S p input c q h =
+    let bound = rounds-bound bytes R S p.2 input.old h.0 h.1 h.2 h.3 in
+    (h.0, h.4, record { lower = subst (λ x. length h.0 + length (bytes x) ≤ length (bytes input.old)) (sym h.5.lower.4) bound })
+
+-- ---- `separated` reads back what a printer wrote
+
+-- Results apart.
+abbrev pub IsErr : {A E : Type 0} → Result A E → Type 0
+IsErr (Ok _) = ⊥
+IsErr (Err _) = Unit {0}
+
+abbrev pub value_or : {A E : Type 0} → A → Result A E → A
+value_or d (Ok x) = x
+value_or d (Err _) = d
+
+pub err-not-ok : {A E : Type 0} {e : E} {a : A} → Err e ≡ Ok a → ⊥
+err-not-ok path = subst (λ r. IsErr r) path tt
+
+pub ok-inj : {A E : Type 0} {a b : A} → Path (Result A E) (Ok a) (Ok b) → a ≡ b
+ok-inj {a = a} path = ap (value_or a) path
+
+pub cut-not-backtrack : {O E : Type 0} (e : error-ErrMode E) → IsCut {O = O} (Err e) → IsBacktrack {O = O} (Err e) → ⊥
+cut-not-backtrack (Backtrack x) c b = c
+cut-not-backtrack (Cut x) c b = b
+
+-- What follows the first item: for each further item the separator, then the item; then `tail`.
+abbrev pub rest_text : {O : Type 0} → (O → List ℕ) → List ℕ → List O → List ℕ → List ℕ
+rest_text pr sep [] tail = tail
+rest_text pr sep (x ∷ xs) tail = sep ++ (pr x ++ rest_text pr sep xs tail)
+
+-- All items are good.
+abbrev pub All : {O : Type 0} → (O → Type 0) → List O → Type 0
+All good [] = Unit {0}
+All good (x ∷ xs) = good x × All good xs
+
+-- What `separated` needs of a printer `pr` of good items, with the separator `sep` and the `tail` that ends the text:
+-- the item parser reads a good item back from its print, up to what follows it; the separator parser reads `sep`,
+-- which isn't empty; and it backtracks at the tail. Neither parser changes its state there.
+abbrev pub Prints {ℓ} : {I P S O O2 E : Type 0} → (I → List ℕ) → Runs {ℓ} P I O E → Runs {ℓ} S I O2 E → P → S
+    → (O → Type 0) → (O → List ℕ) → List ℕ → List ℕ → Type ℓ
+Prints {I = I} {P = P} {S = S} {O = O} {O2 = O2} {E = E} bytes R Sr p s good pr sep tail =
+    Lift {0, ℓ} (0 < length sep)
+    × ((x : O) (xs : List O) (i k : I) (r : Result O (error-ErrMode E)) (t : P) → good x
+      → bytes i ≡ pr x ++ rest_text pr sep xs tail → R p (mv i k) r t
+      → Lift {0, ℓ} ((r ≡ Ok x) × (bytes k ≡ rest_text pr sep xs tail) × (t ≡ p)))
+    × ((rest : List ℕ) (i k : I) (r : Result O2 (error-ErrMode E)) (t : S) → bytes i ≡ sep ++ rest → Sr s (mv i k) r t
+      → (o2 : O2) × Lift {0, ℓ} ((r ≡ Ok o2) × (bytes k ≡ rest) × (t ≡ s)))
+    × ((i k : I) (r : Result O2 (error-ErrMode E)) (t : S) → bytes i ≡ tail → Sr s (mv i k) r t → Lift {0, ℓ} (IsBacktrack r))
+
+pub all-drop : {O : Type 0} {good : O → Type 0} (xs os back : List O) → xs ≡ os ++ back → All good xs → All good back
+all-drop {good = good} xs [] back e gs = subst (λ ys. All good ys) e gs
+all-drop {good = good} xs (o ∷ os) back e gs =
+    let gs2 : All good (o ∷ (os ++ back)) = subst (λ ys. All good ys) e gs in
+    all-drop {good = good} (os ++ back) os back refl gs2.1
+
+mod _ {ℓ} {I P S O O2 E : Type 0} (bytes : I → List ℕ) (R : Runs {ℓ} P I O E) (Sr : Runs {ℓ} S I O2 E) (p : P) (s : S)
+    (good : O → Type 0) (pr : O → List ℕ) (sep tail : List ℕ) (H : Prints bytes R Sr p s good pr sep tail) where
+
+  -- The separator, where the rest of the text is `rest_text back`: it backtracks if no item is left, and reads the
+  -- separator if one is.
+  pub sep-at : (back : List O) (j k : I) (r : Result O2 (error-ErrMode E)) (t : S) → bytes j ≡ rest_text pr sep back tail
+      → Sr s (mv j k) r t
+      → (Lift {0, ℓ} (back ≡ []) × Lift {0, ℓ} (IsBacktrack r))
+        ⊎ ((b : O) × (bk : List O)
+          × Lift {0, ℓ} ((back ≡ b ∷ bk) × (bytes k ≡ pr b ++ rest_text pr sep bk tail) × (t ≡ s)
+            × (length (bytes k) < length (bytes j)))
+          × (o2 : O2) × Lift {0, ℓ} (r ≡ Ok o2))
+  sep-at [] j k r t e h = inl (record { lower = refl }, H.3 j k r t e h)
+  sep-at (b ∷ bk) j k r t e h =
+      let rest = pr b ++ rest_text pr sep bk tail in
+      let a = H.2 rest j k r t e h in
+      let longer : length (bytes j) ≡ length sep + length rest = ap length e ∙ length-append sep rest in
+      inr (b, bk, record { lower = (refl, a.1.lower.1, a.1.lower.2, omega (longer, ap length a.1.lower.1, H.0.lower)) },
+        a.0, record { lower = a.1.lower.0 })
+
+  -- The item parser, at the print of `b`.
+  pub item-at : (b : O) (bk : List O) (m k : I) (r : Result O (error-ErrMode E)) (t : P) → good b
+      → bytes m ≡ pr b ++ rest_text pr sep bk tail → R p (mv m k) r t
+      → Lift {0, ℓ} ((r ≡ Ok b) × (bytes k ≡ rest_text pr sep bk tail) × (t ≡ p))
+  item-at b bk m k r t g e h = H.1 b bk m k r t g e h
+
+  -- The rounds of separator and item read the items in order.
+  pub rounds-follow : (xs : List O) (m : I) (os : List O) (j : I) (q : P) (t : S) → All good xs
+      → bytes m ≡ rest_text pr sep xs tail → SepRounds bytes R Sr p s m os j q t
+      → (back : List O) × Lift {0, ℓ} ((xs ≡ os ++ back) × (bytes j ≡ rest_text pr sep back tail) × (q ≡ p) × (t ≡ s))
+  rounds-follow xs m [] j q t gs e h =
+      (xs, record { lower = (refl, ap bytes h.lower.0 ∙ e, h.lower.1, h.lower.2) })
+  rounds-follow xs m (o ∷ os) j q t gs e h = elim (sep-at xs m h.0 (Ok h.1) h.2 e h.3) [
+    | inl a ↦ absurd a.1.lower
+    | inr a ↦
+        let gs2 : All good (a.0 ∷ a.1) = subst (λ ys. All good ys) a.2.lower.0 gs in
+        let it = item-at a.0 a.1 h.0 h.5 (Ok o) h.6 gs2.0 a.2.lower.1 h.7 in
+        let next : SepRounds bytes R Sr p s h.5 os j q t =
+          subst (λ y. SepRounds bytes R Sr p y h.5 os j q t) a.2.lower.2
+            (subst (λ y. SepRounds bytes R Sr y h.2 h.5 os j q t) it.lower.2 h.8) in
+        let ih = rounds-follow a.1 h.5 os j q t gs2.1 it.lower.1 next in
+        (ih.0, record { lower =
+          (a.2.lower.0 ∙ ap (λ y. y ∷ a.1) (sym (ok-inj it.lower.0)) ∙ ap (λ ys. o ∷ ys) ih.1.lower.0,
+           ih.1.lower.1, ih.1.lower.2, ih.1.lower.3) })
+    ]
+
+  -- `separated` with room for one more item reads back exactly the items printed, as long as there are at least
+  -- `least` of them.
+  pub separated-reads-back : {C : Type 0} (holds : C → List O → Type ℓ) (x : O) (xs : List O) (least most : ℕ)
+      → least ≤ suc (length xs) → suc (length xs) < most → All good (x ∷ xs)
+      → (input : MutValue I) → bytes input.old ≡ pr x ++ rest_text pr sep xs tail
+      → (r : Result C (error-ErrMode E)) (q : ℕ × ℕ × P × S) → Separates bytes R Sr holds (least, most, p, s) input r q
+      → (c : C) × Lift {0, ℓ} ((r ≡ Ok c) × (bytes input.new ≡ tail)) × holds c (x ∷ xs)
+  separated-reads-back holds x xs least most fewer more gs input start (Ok c) q h = elim h.1 [
+    | inl a ↦ absurd (omega (a.0.lower.0, more))
+    | inr b ↦ elim b [
+        | inl f ↦
+            let it = item-at x xs input.old f.0 f.1 q.2 gs.0 start f.2 in
+            absurd (subst (λ y. IsBacktrack y) it.lower.0 f.3.lower.0)
+        | inr g ↦
+            let it = item-at x xs input.old g.1 (Ok g.0) g.2 gs.0 start g.3 in
+            let rounds : SepRounds bytes R Sr p s g.1 g.4 g.5 g.6 g.7 =
+              subst (λ y. SepRounds bytes R Sr y s g.1 g.4 g.5 g.6 g.7) it.lower.2 g.8 in
+            let fl = rounds-follow xs g.1 g.4 g.5 g.6 g.7 gs.1 it.lower.1 rounds in
+            let ox : g.0 ≡ x = ok-inj it.lower.0 in
+            let lens : length xs ≡ length g.4 + length fl.0 = ap length fl.1.lower.0 ∙ length-append g.4 fl.0 in
+            elim g.11 [
+            | inl e ↦ absurd (omega (e.lower.0, lens, more))
+            | inr k ↦ elim k [
+                | inl sb ↦
+                    let sr = subst (λ y. Sr y (mv g.5 sb.0) sb.1 q.3) fl.1.lower.3 sb.2 in
+                    elim (sep-at fl.0 g.5 sb.0 sb.1 q.3 fl.1.lower.1 sr) [
+                    | inl a ↦
+                        let all : xs ≡ g.4 = fl.1.lower.0 ∙ ap (λ bk. g.4 ++ bk) a.0.lower ∙ append-nil g.4 in
+                        let path : g.0 ∷ g.4 ≡ x ∷ xs = ap (λ y. y ∷ g.4) ox ∙ ap (λ ys. x ∷ ys) (sym all) in
+                        let at_tail : bytes input.new ≡ tail =
+                          ap bytes g.10.lower.2 ∙ fl.1.lower.1 ∙ ap (λ bk. rest_text pr sep bk tail) a.0.lower in
+                        (c, record { lower = (refl, at_tail) }, subst (λ ys. holds c ys) path g.9)
+                    | inr a ↦ absurd (subst (λ y. IsBacktrack y) a.4.lower sb.3.lower.0)
+                    ]
+                | inr so ↦
+                    let sr = subst (λ y. Sr y (mv g.5 so.0) (Ok so.1) q.3) fl.1.lower.3 so.2 in
+                    elim (sep-at fl.0 g.5 so.0 (Ok so.1) q.3 fl.1.lower.1 sr) [
+                    | inl a ↦ absurd a.1.lower
+                    | inr a ↦
+                        let ri = subst (λ y. R y (mv so.0 so.4) so.5 q.2) fl.1.lower.2 so.6 in
+                        let good2 : All good (a.0 ∷ a.1) = subst (λ ys. All good ys) a.2.lower.0 (all-drop xs g.4 fl.0 fl.1.lower.0 gs.1) in
+                        let it2 = item-at a.0 a.1 so.0 so.4 so.5 q.2 good2.0 a.2.lower.1 ri in
+                        absurd (subst (λ y. IsBacktrack y) it2.lower.0 so.7.lower.0)
+                    ]
+                ]
+            ]
+        ]
+    ]
+  separated-reads-back holds x xs least most fewer more gs input start (Err e) q h = elim h.1 [
+    | inl a ↦ absurd (omega (a.lower.0, fewer, more))
+    | inr b ↦ elim b [
+        | inl f ↦
+            let it = item-at x xs input.old input.new (Err e) q.2 gs.0 start f.0 in
+            absurd (err-not-ok it.lower.0)
+        | inr g ↦
+            let it = item-at x xs input.old g.1 (Ok g.0) g.2 gs.0 start g.3 in
+            let rounds : SepRounds bytes R Sr p s g.1 g.4 g.5 g.6 g.7 =
+              subst (λ y. SepRounds bytes R Sr y s g.1 g.4 g.5 g.6 g.7) it.lower.2 g.8 in
+            let fl = rounds-follow xs g.1 g.4 g.5 g.6 g.7 gs.1 it.lower.1 rounds in
+            let lens : length xs ≡ length g.4 + length fl.0 = ap length fl.1.lower.0 ∙ length-append g.4 fl.0 in
+            elim g.10 [
+            | inl se ↦
+                let sr = subst (λ y. Sr y (mv g.5 input.new) (Err e) q.3) fl.1.lower.3 se.0 in
+                elim (sep-at fl.0 g.5 input.new (Err e) q.3 fl.1.lower.1 sr) [
+                | inl a ↦ elim se.1.lower.1 [
+                    | inl cut ↦ absurd (cut-not-backtrack {O = O2} e cut a.1.lower)
+                    | inr bt ↦ absurd (omega (bt.1, lens, ap length a.0.lower, fewer))
+                    ]
+                | inr a ↦ absurd (err-not-ok a.4.lower)
+                ]
+            | inr k ↦ elim k [
+                | inl np ↦
+                    let sr = subst (λ y. Sr y (mv g.5 input.new) (Ok np.0) q.3) fl.1.lower.3 np.1 in
+                    elim (sep-at fl.0 g.5 input.new (Ok np.0) q.3 fl.1.lower.1 sr) [
+                    | inl a ↦ absurd a.1.lower
+                    | inr a ↦ absurd (omega (a.2.lower.3, np.2.lower.1))
+                    ]
+                | inr si ↦
+                    let sr = subst (λ y. Sr y (mv g.5 si.0) (Ok si.1) q.3) fl.1.lower.3 si.2 in
+                    elim (sep-at fl.0 g.5 si.0 (Ok si.1) q.3 fl.1.lower.1 sr) [
+                    | inl a ↦ absurd a.1.lower
+                    | inr a ↦
+                        let ri = subst (λ y. R y (mv si.0 input.new) (Err e) q.2) fl.1.lower.2 si.4 in
+                        let good2 : All good (a.0 ∷ a.1) = subst (λ ys. All good ys) a.2.lower.0 (all-drop xs g.4 fl.0 fl.1.lower.0 gs.1) in
+                        let it2 = item-at a.0 a.1 si.0 input.new (Err e) q.2 good2.0 a.2.lower.1 ri in
+                        absurd (err-not-ok it2.lower.0)
+                    ]
+                ]
+            ]
+        ]
+    ]
+
+-- What `separated` accepts was printed: when the item parser reads only the print of a good item and the separator
+-- parser only `sep`, and neither changes its state, a run of at least one item is the print of good items.
+abbrev pub Reads {ℓ} : {I P S O O2 E : Type 0} → (I → List ℕ) → Runs {ℓ} P I O E → Runs {ℓ} S I O2 E → P → S
+    → (O → Type 0) → (O → List ℕ) → List ℕ → Type ℓ
+Reads {I = I} {P = P} {S = S} {O = O} {O2 = O2} bytes R Sr p s good pr sep =
+    ((i k : I) (o : O) (t : P) → R p (mv i k) (Ok o) t → Lift {0, ℓ} (good o × (bytes i ≡ pr o ++ bytes k) × (t ≡ p)))
+    × ((i k : I) (o2 : O2) (t : S) → Sr s (mv i k) (Ok o2) t → Lift {0, ℓ} ((bytes i ≡ sep ++ bytes k) × (t ≡ s)))
+
+mod _ {ℓ} {I P S O O2 E : Type 0} (bytes : I → List ℕ) (R : Runs {ℓ} P I O E) (Sr : Runs {ℓ} S I O2 E) (p : P) (s : S)
+    (good : O → Type 0) (pr : O → List ℕ) (sep : List ℕ) (H : Reads bytes R Sr p s good pr sep) where
+
+  pub rounds-print : (m : I) (os : List O) (j : I) (q : P) (t : S) → SepRounds bytes R Sr p s m os j q t
+      → Lift {0, ℓ} (All good os × (bytes m ≡ rest_text pr sep os (bytes j)))
+  rounds-print m [] j q t h = record { lower = (tt, sym (ap bytes h.lower.0)) }
+  rounds-print m (o ∷ os) j q t h =
+      let a = (H.1 m h.0 h.1 h.2 h.3).lower in
+      let b = (H.0 h.0 h.5 o h.6 h.7).lower in
+      let next : SepRounds bytes R Sr p s h.5 os j q t =
+        subst (λ y. SepRounds bytes R Sr p y h.5 os j q t) a.1
+          (subst (λ y. SepRounds bytes R Sr y h.2 h.5 os j q t) b.2 h.8) in
+      let ih = (rounds-print h.5 os j q t next).lower in
+      record { lower = ((b.0, ih.0), a.0 ∙ ap (λ x. sep ++ x) (b.1 ∙ ap (λ x. pr o ++ x) ih.1)) }
+
+  pub separated-prints : {C : Type 0} (holds : C → List O → Type ℓ) (least most : ℕ) → 0 < least
+      → (input : MutValue I) (c : C) (q : ℕ × ℕ × P × S) → Separates bytes R Sr holds (least, most, p, s) input (Ok c) q
+      → (x : O) × (xs : List O) × holds c (x ∷ xs)
+        × Lift {0, ℓ} (All good (x ∷ xs) × (bytes input.old ≡ pr x ++ rest_text pr sep xs (bytes input.new)))
+  separated-prints holds least most some input c q h = elim h.1 [
+    | inl a ↦ absurd (omega (a.0.lower.1, some))
+    | inr b ↦ elim b [
+        | inl f ↦ absurd (omega (f.3.lower.1, some))
+        | inr g ↦
+            let first = (H.0 input.old g.1 g.0 g.2 g.3).lower in
+            let rounds : SepRounds bytes R Sr p s g.1 g.4 g.5 g.6 g.7 =
+              subst (λ y. SepRounds bytes R Sr y s g.1 g.4 g.5 g.6 g.7) first.2 g.8 in
+            let rest = (rounds-print g.1 g.4 g.5 g.6 g.7 rounds).lower in
+            let at_end : rest_text pr sep g.4 (bytes g.5) ≡ rest_text pr sep g.4 (bytes input.new) =
+              ap (λ y. rest_text pr sep g.4 (bytes y)) (sym g.10.lower.2) in
+            (g.0, g.4, g.9, record { lower = ((first.0, rest.0), first.1 ∙ ap (λ y. pr g.0 ++ y) (rest.1 ∙ at_end)) })
+        ]
+    ]

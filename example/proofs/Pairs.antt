@@ -1,0 +1,282 @@
+-- Copyright 2026 The winnow-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The example's parser accepts exactly the texts of its grammar, by the laws of `separated`.
+
+from Rattle.example.specs use Accepts, Good, Word, is_digit, is_letter, print, text
+from Rattle.winnow.types use error-ErrMode, Backtrack, Cut
+from Rattle.winnow.specs use
+    Both, Fails, IsBacktrack, Parses, Preceded, Runs, Same, SeparatedPair, Separates, Seq2, mv, run_of
+from Rattle.winnow.specs.Lemmas.Laws use All, Prints, Reads, err-not-ok, rest_text, separated-prints, separated-reads-back
+from Rattle.winnow.specs.Lemmas.Bytes use
+    ByteCuts, ByteFront, ByteRun, Decides, TakesRun, byte-run, either-decides, takes-ok, takes-run
+from Rattle.winnow.specs use EitherSays, Exactly, OneOf, Pure, TakesWhile
+from Rattle.core.crate.declarations use ops-range-RangeInclusive-Value, slice-RefSlice-Value
+from native.Bool use eqb, leb
+from std.Bool use ◌&&◌, ◌||◌
+from RattleOwnership.References use MutValue, RefValue
+from RattleGenerated.Prelude use Result, Ok, Err
+from native.List use drop, drop_left, length, length-append
+from std.Bool use Bool, false, true, cond
+from std.List use List, [], ◌∷◌, ◌++◌, append-nil, append_assoc
+from std.Logic use Lift, inl, inr, ◌⊎◌, ◌≢◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+from Prim.Native.Nat use ℕ, suc, zero, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+
+-- ---- Lists
+
+pub run-all : (test : ℕ → Bool) (w : List ℕ) → All (λ b. test b ≡ true) w → run_of test w ≡ w
+run-all test [] _ = refl
+run-all test (x ∷ w) h = rw h.0 (ap (λ l. x ∷ l) (run-all test w h.1))
+
+pub run-word : (test : ℕ → Bool) (w : List ℕ) (b : ℕ) (r : List ℕ) → All (λ x. test x ≡ true) w → test b ≡ false
+    → run_of test (w ++ (b ∷ r)) ≡ w
+run-word test [] b r _ e = rw e refl
+run-word test (x ∷ w) b r h e = rw h.0 (ap (λ l. x ∷ l) (run-word test w b r h.1 e))
+
+pub rest-start : {X : Type 0} (pr : X → List ℕ) (xs : List X)
+    → (rest_text pr [ 44 ] xs [] ≡ []) ⊎ ((r : List ℕ) × (rest_text pr [ 44 ] xs [] ≡ 44 ∷ r))
+rest-start pr [] = inl refl
+rest-start pr (y ∷ ys) = inr (pr y ++ rest_text pr [ 44 ] ys [], refl)
+
+pub run-before : {X : Type 0} (test : ℕ → Bool) (pr : X → List ℕ) (u : List ℕ) (xs : List X) → test 44 ≡ false
+    → All (λ b. test b ≡ true) u → run_of test (u ++ rest_text pr [ 44 ] xs []) ≡ u
+run-before test pr u xs stop all = elim (rest-start pr xs) [
+  | inl e ↦ rw (e, append-nil u) (run-all test u all)
+  | inr e ↦ rw e.1 (run-word test u 44 e.0 all stop)
+  ]
+
+pub length-rest : {X : Type 0} (pr : X → List ℕ) (xs : List X) (tail : List ℕ)
+    → length xs ≤ length (rest_text pr [ 44 ] xs tail)
+length-rest pr [] tail = omega
+length-rest pr (y ∷ ys) tail =
+    omega (length-append (pr y) (rest_text pr [ 44 ] ys tail), length-rest pr ys tail)
+
+pub assoc-at : (a b c : List ℕ) (n : ℕ) → (a ++ (n ∷ b)) ++ c ≡ a ++ (n ∷ (b ++ c))
+assoc-at a b c n = append_assoc a (n ∷ b) c
+
+pub pair-eq : {A B : Type 0} (t : A × B) (a : A) (b : B) → t.0 ≡ a → t.1 ≡ b → t ≡ (a, b)
+pair-eq t a b e0 e1 = ap (λ x. (x, t.1)) e0 ∙ ap (λ y. (a, y)) e1
+
+pub triple-eq : {A B C : Type 0} (t : A × B × C) (a : A) (b : B) (c : C) → t.0 ≡ a → t.1 ≡ b → t.2 ≡ c
+    → t ≡ (a, b, c)
+triple-eq t a b c e0 e1 e2 = ap (λ x. (x, t.1, t.2)) e0 ∙ ap (λ y. (a, y, t.2)) e1 ∙ ap (λ z. (a, b, z)) e2
+
+-- ---- What the parts do
+
+abbrev pub MAX : ℕ
+MAX = 18446744073709551615
+
+abbrev pub OkFacts : {I E : Type 0} → (I → List ℕ) → (ℕ → Bool) → List ℕ → Result I (error-ErrMode E) → List ℕ → Type 0
+OkFacts bytes test bs (Ok x) after = (1 ≤ length (bytes x)) × All (λ b. test b ≡ true) (bytes x) × (bs ≡ bytes x ++ after)
+OkFacts bytes test bs (Err _) after = Unit {0}
+
+-- `take_while(1.., set)` for a set that says what `test` says.
+abbrev pub TwLike : {I E : Type 0} → (I → List ℕ) → (ℕ → Bool) → List ℕ → Result I (error-ErrMode E) → List ℕ → Type 0
+TwLike bytes test bs r after = OkFacts bytes test bs r after × (length (run_of test bs) < MAX → TakesRun bytes test 1 bs r after)
+
+-- A good pair whose text fits.
+abbrev pub Fits : {I : Type 0} → (I → List ℕ) → I × I → Type 0
+Fits bytes x = Good bytes x × (length (print bytes x) ≤ MAX)
+
+pub all-fits : {I : Type 0} (bytes : I → List ℕ) (xs : List (I × I)) (tail : List ℕ)
+    → length (rest_text (print bytes) [ 44 ] xs tail) ≤ MAX → All (Good bytes) xs → All (Fits bytes) xs
+all-fits bytes [] tail _ _ = tt
+all-fits bytes (y ∷ ys) tail small goods =
+    let lens = length-append (print bytes y) (rest_text (print bytes) [ 44 ] ys tail) in
+    ((goods.0, omega (lens, small)), all-fits bytes ys tail (omega (lens, small)) goods.1)
+
+mod _ {ℓ} {I S1 S2 E : Type 0} (bytes : I → List ℕ) (R1 : Runs {ℓ} S1 I I E) (R2 : Runs {ℓ} ℕ I ℕ E)
+    (R3 : Runs {ℓ} S2 I I E) (k : S1) (v : S2)
+    (K : (i : MutValue I) (r : Result I (error-ErrMode E)) (q : S1) → R1 k i r q
+      → (q ≡ k) × TwLike bytes is_letter (bytes i.old) r (bytes i.new))
+    (B : (c : ℕ) (i : MutValue I) (r : Result ℕ (error-ErrMode E)) (q : ℕ) → R2 c i r q
+      → (q ≡ c) × ByteRun c (bytes i.old) r (bytes i.new))
+    (V : (i : MutValue I) (r : Result I (error-ErrMode E)) (q : S2) → R3 v i r q
+      → (q ≡ v) × TwLike bytes is_digit (bytes i.old) r (bytes i.new))
+    (eta : (a b : I) → bytes a ≡ bytes b → a ≡ b) where
+
+  abbrev pub Pair : Runs {ℓ} (S1 × ℕ × S2) I (I × I) E
+  Pair = SeparatedPair R1 R2 R3
+
+  -- What the parser reads was printed.
+  pub reads : Reads bytes Pair R2 (k, 61, v) 44 (Good bytes) (print bytes) [ 44 ]
+  reads = (item, sep)
+    where
+      item : (i j : I) (o : I × I) (t : S1 × ℕ × S2) → Pair (k, 61, v) (mv i j) (Ok o) t
+        → Lift {0, ℓ} (Good bytes o × (bytes i ≡ print bytes o ++ bytes j) × (t ≡ (k, 61, v)))
+      item i j o t h =
+        let a = K (mv i h.0) (Ok o.0) t.0 h.1 in
+        let b = B 61 (mv h.0 h.2.1.0) (Ok h.2.0) t.1 h.2.1.1 in
+        let c = V (mv h.2.1.0 j) (Ok o.1) t.2 h.2.1.2 in
+        let whole : bytes i ≡ print bytes o ++ bytes j =
+          a.1.0.2 ∙ ap (λ l. bytes o.0 ++ l) (b.1.1 ∙ ap (λ l. 61 ∷ l) c.1.0.2) ∙ sym (assoc-at (bytes o.0) (bytes o.1) (bytes j) 61) in
+        record { lower = (((omega a.1.0.0, a.1.0.1), (omega c.1.0.0, c.1.0.1)), whole, triple-eq t k 61 v a.0 b.0 c.0) }
+      sep : (i j : I) (o2 : ℕ) (t : ℕ) → R2 44 (mv i j) (Ok o2) t → Lift {0, ℓ} ((bytes i ≡ [ 44 ] ++ bytes j) × (t ≡ 44))
+      sep i j o2 t h = let b = B 44 (mv i j) (Ok o2) t h in record { lower = (b.1.1, b.0) }
+
+  -- The parser reads back what was printed.
+  pub prints : Prints bytes Pair R2 (k, 61, v) 44 (Fits bytes) (print bytes) [ 44 ] []
+  prints = (record { lower = omega }, item, sep, end)
+    where
+      item : (x : I × I) (xs : List (I × I)) (i j : I) (r : Result (I × I) (error-ErrMode E)) (t : S1 × ℕ × S2)
+        → Fits bytes x → bytes i ≡ print bytes x ++ rest_text (print bytes) [ 44 ] xs [] → Pair (k, 61, v) (mv i j) r t
+        → Lift {0, ℓ} ((r ≡ Ok x) × (bytes j ≡ rest_text (print bytes) [ 44 ] xs []) × (t ≡ (k, 61, v)))
+      item x xs i j r t fits e h = go r h
+        where
+          w : List ℕ
+          w = bytes x.0
+          u : List ℕ
+          u = bytes x.1
+          rest : List ℕ
+          rest = rest_text (print bytes) [ 44 ] xs []
+          at : bytes i ≡ w ++ (61 ∷ (u ++ rest))
+          at = e ∙ assoc-at w u rest 61
+          key_run : run_of is_letter (bytes i) ≡ w
+          key_run = ap (run_of is_letter) at ∙ run-word is_letter w 61 (u ++ rest) fits.0.0.1 refl
+          value_run : run_of is_digit (u ++ rest) ≡ u
+          value_run = run-before is_digit (print bytes) u xs refl fits.0.1.1
+          lens : length (w ++ (61 ∷ u)) ≡ length w + length (61 ∷ u)
+          lens = length-append w (61 ∷ u)
+          key_small : length (run_of is_letter (bytes i)) < MAX
+          key_small = omega (ap length key_run, lens, fits.1, fits.0.1.0)
+          value_small : length (run_of is_digit (u ++ rest)) < MAX
+          value_small = omega (ap length value_run, lens, fits.1)
+          after_key : drop (length (run_of is_letter (bytes i))) (bytes i) ≡ 61 ∷ (u ++ rest)
+          after_key = ap (λ n. drop n (bytes i)) (ap length key_run) ∙ ap (drop (length w)) at ∙ drop_left w (61 ∷ (u ++ rest))
+          after_value : drop (length (run_of is_digit (u ++ rest))) (u ++ rest) ≡ rest
+          after_value = ap (λ n. drop n (u ++ rest)) (ap length value_run) ∙ drop_left u rest
+          go : (r : Result (I × I) (error-ErrMode E)) → Pair (k, 61, v) (mv i j) r t
+            → Lift {0, ℓ} ((r ≡ Ok x) × (bytes j ≡ rest) × (t ≡ (k, 61, v)))
+          go (Ok o) h =
+            let a = K (mv i h.0) (Ok o.0) t.0 h.1 in
+            let ka = a.1.1 key_small in
+            let mid : bytes h.0 ≡ 61 ∷ (u ++ rest) = ka.2 ∙ after_key in
+            let b = B 61 (mv h.0 h.2.1.0) (Ok h.2.0) t.1 h.2.1.1 in
+            let mid2 : bytes h.2.1.0 ≡ u ++ rest = cc (sym b.1.1 ∙ mid) in
+            let c = V (mv h.2.1.0 j) (Ok o.1) t.2 h.2.1.2 in
+            let vb = c.1.1 (subst (λ l. length (run_of is_digit l) < MAX) (sym mid2) value_small) in
+            let first : o.0 ≡ x.0 = eta o.0 x.0 (ka.1 ∙ key_run) in
+            let second : o.1 ≡ x.1 = eta o.1 x.1 (vb.1 ∙ ap (run_of is_digit) mid2 ∙ value_run) in
+            let end : bytes j ≡ rest =
+              vb.2 ∙ ap (λ l. drop (length (run_of is_digit l)) l) mid2 ∙ after_value in
+            record { lower = (ap Ok (pair-eq o x.0 x.1 first second), end, triple-eq t k 61 v a.0 b.0 c.0) }
+          go (Err e) h = elim h [
+            | inl f ↦
+                let a = K (mv i j) (Err e) t.0 f.0 in
+                absurd (omega ((a.1.1 key_small).1, ap length key_run, fits.0.0.0))
+            | inr f ↦
+                let a = K (mv i f.0) (Ok f.1) t.0 f.2 in
+                let ka = a.1.1 key_small in
+                let mid : bytes f.0 ≡ 61 ∷ (u ++ rest) = ka.2 ∙ after_key in
+                elim f.3 [
+                | inl g ↦ absurd ((B 61 (mv f.0 j) (Err e) t.1 g.0).1.2 (u ++ rest) mid)
+                | inr g ↦
+                    let b = B 61 (mv f.0 g.0) (Ok g.1) t.1 g.2 in
+                    let mid2 : bytes g.0 ≡ u ++ rest = cc (sym b.1.1 ∙ mid) in
+                    let c = V (mv g.0 j) (Err e) t.2 g.3 in
+                    let vb = c.1.1 (subst (λ l. length (run_of is_digit l) < MAX) (sym mid2) value_small) in
+                    absurd (omega (vb.1, ap length (ap (run_of is_digit) mid2 ∙ value_run), fits.0.1.0))
+                ]
+            ]
+      sep : (rest : List ℕ) (i j : I) (r : Result ℕ (error-ErrMode E)) (t : ℕ) → bytes i ≡ [ 44 ] ++ rest
+        → R2 44 (mv i j) r t → (o2 : ℕ) × Lift {0, ℓ} ((r ≡ Ok o2) × (bytes j ≡ rest) × (t ≡ 44))
+      sep rest i j (Ok o2) t e h =
+        let b = B 44 (mv i j) (Ok o2) t h in
+        (o2, record { lower = (refl, cc (sym b.1.1 ∙ e), b.0) })
+      sep rest i j (Err x) t e h = absurd ((B 44 (mv i j) (Err x) t h).1.2 rest e)
+      end : (i j : I) (r : Result ℕ (error-ErrMode E)) (t : ℕ) → bytes i ≡ [] → R2 44 (mv i j) r t
+        → Lift {0, ℓ} (IsBacktrack r)
+      end i j (Ok o2) t e h = absurd (cc (sym e ∙ (B 44 (mv i j) (Ok o2) t h).1.1))
+      end i j (Err x) t e h = record { lower = (B 44 (mv i j) (Err x) t h).1.0 }
+
+-- The parser accepts exactly the texts of its grammar.
+pub pairs-accept {ℓ} : {I S1 S2 E F : Type 0} (bytes : I → List ℕ) (R1 : Runs {ℓ} S1 I I E) (R2 : Runs {ℓ} ℕ I ℕ E)
+    (R3 : Runs {ℓ} S2 I I E) (k : S1) (v : S2) (offset : F → ℕ) (inner : F → E) (input : I)
+    (r : Result (List (I × I)) F) (q : ℕ × ℕ × (S1 × ℕ × S2) × ℕ)
+    → Parses bytes (Separates bytes (SeparatedPair R1 R2 R3) R2 (Same {ℓ} {T = I × I})) offset inner
+      (1, MAX, (k, 61, v), 44) input r q
+    → (K : (i : MutValue I) (r : Result I (error-ErrMode E)) (q : S1) → R1 k i r q
+      → (q ≡ k) × TwLike bytes is_letter (bytes i.old) r (bytes i.new))
+    → (B : (c : ℕ) (i : MutValue I) (r : Result ℕ (error-ErrMode E)) (q : ℕ) → R2 c i r q
+      → (q ≡ c) × ByteRun c (bytes i.old) r (bytes i.new))
+    → (V : (i : MutValue I) (r : Result I (error-ErrMode E)) (q : S2) → R3 v i r q
+      → (q ≡ v) × TwLike bytes is_digit (bytes i.old) r (bytes i.new))
+    → (eta : (a b : I) → bytes a ≡ bytes b → a ≡ b) → length (bytes input) ≤ MAX
+    → Accepts bytes (bytes input) r
+pairs-accept {I = I} bytes R1 R2 R3 k v offset inner input (Ok found) q h K B V eta small =
+    let back = separated-prints bytes (SeparatedPair R1 R2 R3) R2 (k, 61, v) 44 (Good bytes) (print bytes) [ 44 ]
+      (reads bytes R1 R2 R3 k v K B V eta) (Same {ℓ} {T = I × I}) 1 MAX omega (mv input h.0) found q h.1 in
+    let whole : bytes input ≡ text bytes back.0 back.1 =
+      back.3.lower.1 ∙ ap (λ l. print bytes back.0 ++ rest_text (print bytes) [ 44 ] back.1 l) h.2.lower in
+    (back.0, back.1, back.2.lower, back.3.lower.0, whole)
+pairs-accept {I = I} bytes R1 R2 R3 k v offset inner input (Err x) q h K B V eta small = λ claim.
+    let lens = length-append (print bytes claim.0) (rest_text (print bytes) [ 44 ] claim.1 []) in
+    let text_small : length (bytes input) ≡ length (print bytes claim.0) + length (rest_text (print bytes) [ 44 ] claim.1 []) =
+      ap length claim.3 ∙ lens in
+    let fits : All (Fits bytes) (claim.0 ∷ claim.1) =
+      ((claim.2.0, omega (text_small, small)), all-fits bytes claim.1 [] (omega (text_small, small)) claim.2.1) in
+    let count : suc (length claim.1) < MAX =
+      omega (text_small, small, length-rest (print bytes) claim.1 [], length-append (bytes claim.0.0) (61 ∷ bytes claim.0.1),
+        claim.2.0.0.0, claim.2.0.1.0) in
+    let read = separated-reads-back bytes (SeparatedPair R1 R2 R3) R2 (k, 61, v) 44 (Fits bytes) (print bytes) [ 44 ] []
+      (prints bytes R1 R2 R3 k v K B V eta) (Same {ℓ} {T = I × I}) claim.0 claim.1 1 MAX omega count fits in
+    elim h.2 [
+    | inl e ↦ let got = read (mv input h.0) claim.3 (Err e.0) q e.1 in absurd (err-not-ok got.1.lower.0)
+    | inr o ↦ let got = read (mv input h.0) claim.3 (Ok o.0) q o.1 in absurd (o.2.lower got.1.lower.1)
+    ]
+
+-- ---- The parts of the example
+
+abbrev pub in_range : ops-range-RangeInclusive-Value ℕ → ℕ → Bool
+in_range r t = leb r.start t && leb t r.end
+
+pub letters-decide {ℓ} : (s : ops-range-RangeInclusive-Value ℕ × ops-range-RangeInclusive-Value ℕ)
+    → s.0.start ≡ 97 → s.0.end ≡ 122 → s.1.start ≡ 65 → s.1.end ≡ 90
+    → Decides {ℓ} (EitherSays (Exactly in_range) (Exactly in_range)) s is_letter
+letters-decide s a b c d t bo h = let e = (either-decides in_range in_range s t bo h).lower in record { lower = cc (e, a, b, c, d) }
+
+pub digits-decide {ℓ} : (s : ops-range-RangeInclusive-Value ℕ) → s.start ≡ 48 → s.end ≡ 57
+    → Decides {ℓ} (Exactly in_range) s is_digit
+digits-decide s a b t bo h = record { lower = cc (h.lower, a, b) }
+
+pub tw-like {ℓ} : {I S E : Type 0} (bytes : I → List ℕ) (says : S → ℕ → Bool → Type ℓ) (s : S) (test : ℕ → Bool)
+    → Decides says s test → (k : ℕ × ℕ × S × Bool) → k ≡ (1, MAX, s, true)
+    → (i : MutValue I) (r : Result I (error-ErrMode E)) (q : ℕ × ℕ × S × Bool)
+    → Pure bytes (λ p. TakesWhile ByteFront ByteCuts bytes says p.2 p.3 p.0 p.1) k i r q
+    → (q ≡ k) × TwLike bytes test (bytes i.old) r (bytes i.new)
+tw-like {I = I} {S = S} {E = E} bytes says s test D k ek i r q h =
+    let tw = subst (λ p. TakesWhile ByteFront ByteCuts bytes says p.2 p.3 p.0 p.1 (bytes i.old) r (bytes i.new)) ek h.0 in
+    (h.1.lower, (ok-part r tw, λ small. takes-run says s test D bytes 1 MAX (bytes i.old) omega small r (bytes i.new) tw))
+  where
+    ok-part : (r : Result I (error-ErrMode E)) → TakesWhile ByteFront ByteCuts bytes says s true 1 MAX (bytes i.old) r (bytes i.new)
+      → OkFacts bytes test (bytes i.old) r (bytes i.new)
+    ok-part (Ok x) t = takes-ok says s test D {E = E} bytes 1 MAX (bytes i.old) x (bytes i.new) t
+    ok-part (Err e) t = tt
+
+pub byte-like {ℓ} : {I E : Type 0} (bytes : I → List ℕ) (c : ℕ) (i : MutValue I) (r : Result ℕ (error-ErrMode E)) (q : ℕ)
+    → Pure bytes (λ c. OneOf {ℓ} ByteFront (Exactly (λ c' t. eqb c' t)) c true) c i r q
+    → (q ≡ c) × ByteRun c (bytes i.old) r (bytes i.new)
+byte-like bytes c i r q h = (h.1.lower, byte-run c (bytes i.old) r (bytes i.new) h.0)
+
+-- The same, at a parser state given by an equation.
+pub pairs-accept-at {ℓ} : {I S1 S2 E F : Type 0} (bytes : I → List ℕ) (R1 : Runs {ℓ} S1 I I E) (R2 : Runs {ℓ} ℕ I ℕ E)
+    (R3 : Runs {ℓ} S2 I I E) (k : S1) (v : S2) (offset : F → ℕ) (inner : F → E) (input : I)
+    (r : Result (List (I × I)) F) (p q : ℕ × ℕ × (S1 × ℕ × S2) × ℕ) → p ≡ (1, MAX, (k, 61, v), 44)
+    → Parses bytes (Separates bytes (SeparatedPair R1 R2 R3) R2 (Same {ℓ} {T = I × I})) offset inner p input r q
+    → (K : (i : MutValue I) (r : Result I (error-ErrMode E)) (q : S1) → R1 k i r q
+      → (q ≡ k) × TwLike bytes is_letter (bytes i.old) r (bytes i.new))
+    → (B : (c : ℕ) (i : MutValue I) (r : Result ℕ (error-ErrMode E)) (q : ℕ) → R2 c i r q
+      → (q ≡ c) × ByteRun c (bytes i.old) r (bytes i.new))
+    → (V : (i : MutValue I) (r : Result I (error-ErrMode E)) (q : S2) → R3 v i r q
+      → (q ≡ v) × TwLike bytes is_digit (bytes i.old) r (bytes i.new))
+    → (eta : (a b : I) → bytes a ≡ bytes b → a ≡ b) → length (bytes input) ≤ MAX
+    → Accepts bytes (bytes input) r
+pairs-accept-at {I = I} bytes R1 R2 R3 k v offset inner input r p q ep h K B V eta small =
+    pairs-accept bytes R1 R2 R3 k v offset inner input r q
+      (subst (λ y. Parses bytes (Separates bytes (SeparatedPair R1 R2 R3) R2 (Same {ℓ} {T = I × I})) offset inner y input r q) ep h)
+      K B V eta small
+
+
+pub slice-eta : (a b : slice-RefSlice-Value ℕ) → a.now ≡ b.now → a ≡ b
+slice-eta a b e = let f : List ℕ → RefValue (List ℕ) = λ l. record { now = l } in ap f e

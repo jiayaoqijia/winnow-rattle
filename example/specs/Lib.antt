@@ -1,0 +1,41 @@
+-- Copyright 2026 The winnow-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- The grammar of the example: pairs `key=value` joined by `,`, with keys of ASCII letters and values of digits.
+
+from Rattle.winnow.specs.Lemmas.Laws use All, rest_text
+from native.Bool use leb
+from native.List use length
+from std.Bool use Bool, false, true, ◌&&◌, ◌||◌
+from std.List use List, [], ◌∷◌, ◌++◌
+from std.Path use ◌≡◌
+from Prim.Native.Nat use ℕ, ◌<◌
+from RattleGenerated.Prelude use Result, Ok, Err
+
+abbrev pub is_letter : ℕ → Bool
+is_letter t = (leb 97 t && leb t 122) || (leb 65 t && leb t 90)
+
+abbrev pub is_digit : ℕ → Bool
+is_digit t = leb 48 t && leb t 57
+
+-- One or more bytes that `test` says yes to.
+abbrev pub Word : (ℕ → Bool) → List ℕ → Type 0
+Word test w = (0 < length w) × All (λ b. test b ≡ true) w
+
+-- A pair of the grammar, seen through `bytes`, and how it is printed.
+abbrev pub Good : {X : Type 0} → (X → List ℕ) → X × X → Type 0
+Good bytes x = Word is_letter (bytes x.0) × Word is_digit (bytes x.1)
+
+abbrev pub print : {X : Type 0} → (X → List ℕ) → X × X → List ℕ
+print bytes x = bytes x.0 ++ (61 ∷ bytes x.1)
+
+-- The text of one or more pairs.
+abbrev pub text : {X : Type 0} → (X → List ℕ) → X × X → List (X × X) → List ℕ
+text bytes x xs = print bytes x ++ rest_text (print bytes) [ 44 ] xs []
+
+-- The parser gives the pairs exactly when the text is theirs.
+abbrev pub Accepts : {X F : Type 0} → (X → List ℕ) → List ℕ → Result (List (X × X)) F → Type 0
+Accepts {X = X} bytes bs (Ok found) =
+    (x : X × X) × (xs : List (X × X)) × (found ≡ x ∷ xs) × All (Good bytes) (x ∷ xs) × (bs ≡ text bytes x xs)
+Accepts {X = X} bytes bs (Err _) =
+    ¬ ((x : X × X) × (xs : List (X × X)) × All (Good bytes) (x ∷ xs) × (bs ≡ text bytes x xs))
